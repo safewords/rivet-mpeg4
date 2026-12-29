@@ -27,8 +27,10 @@ use std::path::PathBuf;
 
 fn dir(sub: &str) -> Option<PathBuf> {
     let d = std::env::var_os("MPEG4_CONFORMANCE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/conformance"))
+        .map_or_else(
+            || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/conformance"),
+            PathBuf::from,
+        )
         .join(sub);
     if d.is_dir() {
         return Some(d);
@@ -46,16 +48,17 @@ fn dir(sub: &str) -> Option<PathBuf> {
 /// decoded picture) to `FILE`: CI decodes the sets with the SIMD kernels
 /// and with `MPEG4_FORCE_SCALAR=1` and compares the two files.
 fn record(name: &str, frames: &[Frame]) {
+    use std::io::Write;
+
     let Some(path) = std::env::var_os("MPEG4_DECODE_HASHES") else {
         return;
     };
     let mut h = 0xcbf2_9ce4_8422_2325u64;
     for f in frames {
         for &b in &f.data {
-            h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
+            h = (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
         }
     }
-    use std::io::Write;
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -118,7 +121,7 @@ fn compare(f: &Frame, reference: &[u8]) -> (u8, f64) {
     let mse = ours[..n]
         .iter()
         .zip(&reference[..n])
-        .map(|(&a, &b)| (a as f64 - b as f64).powi(2))
+        .map(|(&a, &b)| (f64::from(a) - f64::from(b)).powi(2))
         .sum::<f64>()
         / n as f64;
     let psnr = if mse == 0.0 {
@@ -309,9 +312,10 @@ fn rivet_encoder_in_xvid() {
 /// Every stream of every set, damaged a few dozen ways: never a panic.
 #[test]
 fn damaged_conformance_streams() {
-    let root = std::env::var_os("MPEG4_CONFORMANCE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/conformance"));
+    let root = std::env::var_os("MPEG4_CONFORMANCE").map_or_else(
+        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/conformance"),
+        PathBuf::from,
+    );
     let mut files = Vec::new();
     for sub in ["itu-h263", "iso-14496-4", "xvid", "rivet-enc"] {
         if let Ok(rd) = std::fs::read_dir(root.join(sub)) {
@@ -340,7 +344,7 @@ fn damaged_conformance_streams() {
         let units: Vec<Vec<u8>> = media::load(&data).units.into_iter().take(40).collect();
         for _ in 0..12 {
             let mut u = units.clone();
-            for _ in 0..1 + rnd() % 20 {
+            for _ in 0..=(rnd() % 20) {
                 let k = (rnd() as usize) % u.len().max(1);
                 if let Some(b) = u.get_mut(k)
                     && !b.is_empty()

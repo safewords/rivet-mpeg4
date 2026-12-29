@@ -9,14 +9,14 @@ use mpeg4::Frame;
 /// chroma that moves with them — content that exercises half-sample
 /// motion, intra decisions and every block.
 pub fn synth(w: u32, h: u32, t: u32) -> Frame {
-    synth_at(w, h, t as f64)
+    synth_at(w, h, f64::from(t))
 }
 
 /// [`synth`] at any time.
 pub fn synth_at(w: u32, h: u32, tf: f64) -> Frame {
     let mut f = Frame::new(w, h);
     let (dx, dy) = (tf * 1.5, tf * 0.75);
-    let (sx, sy) = (w as f64 * 0.6 - tf * 2.0, h as f64 * 0.3 + tf);
+    let (sx, sy) = (f64::from(w) * 0.6 - tf * 2.0, f64::from(h) * 0.3 + tf);
     let wy = w as usize;
     {
         let y = f.plane_mut(0);
@@ -52,8 +52,8 @@ pub fn synth_at(w: u32, h: u32, tf: f64) -> Frame {
 /// fast: the top field's lines sampled at `t`, the bottom field's half a
 /// frame later (with `top_first`; the other way round without).
 pub fn synth_interlaced(w: u32, h: u32, t: u32, speed: f64, top_first: bool) -> Frame {
-    let early = synth_at(w, h, t as f64 * speed);
-    let late = synth_at(w, h, (t as f64 + 0.5) * speed);
+    let early = synth_at(w, h, f64::from(t) * speed);
+    let late = synth_at(w, h, (f64::from(t) + 0.5) * speed);
     let mut f = Frame::new(w, h);
     let (cw, _) = Frame::chroma_size(w, h);
     for i in 0..3 {
@@ -76,7 +76,7 @@ pub fn psnr_plane(a: &Frame, b: &Frame, i: usize) -> f64 {
     let mse = pa
         .iter()
         .zip(pb)
-        .map(|(&x, &y)| (x as f64 - y as f64).powi(2))
+        .map(|(&x, &y)| (f64::from(x) - f64::from(y)).powi(2))
         .sum::<f64>()
         / pa.len() as f64;
     if mse == 0.0 {

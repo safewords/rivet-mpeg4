@@ -31,7 +31,7 @@ use crate::picture::Pic;
 use crate::quant::{MpegRecips, Quant, quantise_h263, quantise_mpeg};
 use crate::tables::{ALT_HORIZONTAL, ALT_VERTICAL, ZIGZAG, code, dc_scaler};
 use syntax::{MbSyntax, write_partitioned};
-use write::*;
+use write::{put_coeffs, put_mvd, wrap_diff};
 
 /// How the encoder picks its quantiser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +63,7 @@ pub enum Quantiser {
 impl Quantiser {
     /// The MPEG method with the default matrices of 6.3.3 (which the VOL
     /// then need not carry).
+    #[must_use]
     pub fn mpeg_default() -> Quantiser {
         Quantiser::Mpeg {
             intra: crate::tables::DEFAULT_INTRA_MATRIX,
@@ -73,6 +74,10 @@ impl Quantiser {
 
 /// Encoder settings. [`EncoderConfig::new`] fills in the defaults.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each bool turns one coding tool on or off"
+)]
 pub struct EncoderConfig {
     /// Luma width (1..=8191).
     pub width: u32,
@@ -177,6 +182,7 @@ impl EncoderConfig {
     /// `width` x `height` at `fps` frames per second: an I-VOP every 12
     /// frames, no B-VOPs, constant quantiser 5, a 15-sample search, one
     /// vector per macroblock, no video packets.
+    #[must_use]
     pub fn new(width: u32, height: u32, fps: u32) -> EncoderConfig {
         EncoderConfig {
             width,
@@ -206,7 +212,7 @@ impl EncoderConfig {
     }
 }
 
-/// The profile_and_level_indication for a frame size: Simple Profile (or,
+/// The `profile_and_level_indication` for a frame size: Simple Profile (or,
 /// with B-VOPs, Advanced Simple) at the lowest level whose macroblock count
 /// covers it.
 fn profile_level(mbs: usize, advanced: bool) -> u8 {
@@ -412,6 +418,10 @@ pub struct Encoder {
 impl Encoder {
     /// An encoder for `cfg`, or [`crate::Error::Config`] naming what is out
     /// of range.
+    ///
+    /// # Errors
+    /// [`Error::Config`](crate::Error::Config) if a setting is out of range, or
+    /// two of them cannot be combined.
     pub fn new(cfg: EncoderConfig) -> Result<Encoder> {
         if cfg.width == 0 || cfg.height == 0 || cfg.width > 8191 || cfg.height > 8191 {
             return Err(config(format!(
@@ -536,8 +546,9 @@ impl Encoder {
         };
         let rc = match cfg.rate {
             RateControl::Bitrate(bps) => {
-                let target = bps as f64 * cfg.frame_duration as f64 / cfg.time_base as f64;
-                let bpp = target / (cfg.width as f64 * cfg.height as f64);
+                let target =
+                    f64::from(bps) * f64::from(cfg.frame_duration) / f64::from(cfg.time_base);
+                let bpp = target / (f64::from(cfg.width) * f64::from(cfg.height));
                 Some(Rc {
                     target,
                     base: (1.2 / bpp.max(1e-3)).clamp(2.0, 31.0),
@@ -579,12 +590,18 @@ impl Encoder {
 
     /// The configuration headers (visual object sequence, visual object,
     /// video object layer): the decoder specific info for an MP4 `esds`.
+    #[must_use]
     pub fn config(&self) -> &[u8] {
         &self.config_bytes
     }
 
     /// Takes one frame, which must be `width` x `height`, and returns the
     /// VOPs that could be coded (see [`Encoder`] for when that is none).
+    ///
+    /// # Errors
+    /// [`Error::Config`](crate::Error::Config) if the frame is not of the
+    /// configured size, or its planes do not describe a 4:2:0 picture of its
+    /// size.
     pub fn encode(&mut self, frame: &Frame) -> Result<Vec<u8>> {
         frame.validate()?;
         if frame.width != self.cfg.width || frame.height != self.cfg.height {
@@ -596,13 +613,13 @@ impl Encoder {
         let pic = Pic::from_frame(frame);
         let index = self.n;
         self.n += 1;
-        let gop = self.cfg.gop_size as u64;
+        let gop = u64::from(self.cfg.gop_size);
         let intra =
             self.force_intra || self.future.is_none() || (gop > 0 && index.is_multiple_of(gop));
         self.force_intra = false;
         let due = self
             .last_ref_index
-            .is_none_or(|l| index - l > self.cfg.b_frames as u64);
+            .is_none_or(|l| index - l > u64::from(self.cfg.b_frames));
         let mut w = BitWriter::new();
         self.put_headers(&mut w);
         if intra || due {
@@ -624,6 +641,9 @@ impl Encoder {
 
     /// Codes the frames still waiting: the last as a P-VOP, the others as
     /// B-VOPs before it. Returns their bytes (empty when nothing waits).
+    ///
+    /// # Errors
+    /// None at present: it always returns `Ok`.
     pub fn finish(&mut self) -> Result<Vec<u8>> {
         let mut w = BitWriter::new();
         if let Some((index, pic)) = self.pending.pop_back() {
@@ -655,7 +675,7 @@ impl Encoder {
     }
 
     fn ticks(&self, index: u64) -> i64 {
-        index as i64 * self.cfg.frame_duration as i64
+        index as i64 * i64::from(self.cfg.frame_duration)
     }
 
     fn keep(&mut self, pic: &Pic, index: u64, t: VopType) {
@@ -671,7 +691,7 @@ impl Encoder {
         let intra = intra || self.future.is_none();
         let qp = self.frame_qp(false);
         let t = self.ticks(index);
-        let res = self.cfg.time_base as i64;
+        let res = i64::from(self.cfg.time_base);
         let sec = t / res;
         if !intra && !self.cfg.short_header {
             self.rounding = !self.rounding;
@@ -697,8 +717,8 @@ impl Encoder {
         if self.cfg.short_header {
             // TR: the frame's time in 1001/30000 s units (rounded), modulo
             // 256.
-            let d = res as i128 * 1001;
-            let tr = ((t as i128 * 30000 * 2 + d) / (2 * d)) as u32;
+            let d = i128::from(res) * 1001;
+            let tr = ((i128::from(t) * 30000 * 2 + d) / (2 * d)) as u32;
             let format = headers::short_header_format(self.cfg.width, self.cfg.height).unwrap();
             headers::write_short_header(w, tr, format, !intra, qp, self.cfg.obmc);
         } else {
@@ -730,7 +750,7 @@ impl Encoder {
 
     fn frame_qp(&self, b: bool) -> u32 {
         let q = match (&self.rc, self.cfg.rate) {
-            (_, RateControl::ConstantQuant(q)) => q as u32,
+            (_, RateControl::ConstantQuant(q)) => u32::from(q),
             (Some(rc), _) => {
                 let q = rc.base * 2f64.powf((rc.err / (6.0 * rc.target)).clamp(-2.0, 2.0));
                 q.round().clamp(1.0, 31.0) as u32
@@ -797,7 +817,7 @@ impl Encoder {
     /// starting at macroblock `mb`, which opens a new slice.
     fn put_packet_header(&mut self, w: &mut BitWriter, mb: usize, h: &VopHeader) {
         let total = self.st.mbw * self.st.mbh;
-        let mb_bits = (usize::BITS - (total - 1).leading_zeros()).max(1);
+        let mb_bits = (total - 1).bit_width().max(1);
         w.stuff();
         let len = match h.vop_type {
             VopType::I => 17,
@@ -860,7 +880,7 @@ impl Encoder {
                 };
                 apply_plan(&mut self.st, mbx, mby, p);
             }
-            self.code_ip_mbs(w, src, recon, h, &reference, &|mb| Some(plans[mb]));
+            self.code_ip_mbs(w, src, recon, h, reference.as_ref(), &|mb| Some(plans[mb]));
         } else if p_vop && parallel {
             let rf = &reference.as_ref().unwrap().pic;
             let plans = PlanBoard::new(mbw, mbh);
@@ -879,11 +899,13 @@ impl Encoder {
                 for _ in 1..threads {
                     s.spawn(|| plans.plan_rows(srch, &view, src, rf, h));
                 }
-                self.code_ip_mbs(w, src, recon, h, &reference, &|mb| Some(plans.wait(mb)));
+                self.code_ip_mbs(w, src, recon, h, reference.as_ref(), &|mb| {
+                    Some(plans.wait(mb))
+                });
             });
             self.prev_mv = prev_mv;
         } else {
-            self.code_ip_mbs(w, src, recon, h, &reference, &|_| None);
+            self.code_ip_mbs(w, src, recon, h, reference.as_ref(), &|_| None);
         }
         self.future = reference;
     }
@@ -897,7 +919,7 @@ impl Encoder {
         src: &Pic,
         recon: &mut Pic,
         h: &VopHeader,
-        reference: &Option<Ref>,
+        reference: Option<&Ref>,
         plan: &dyn Fn(usize) -> Option<Plan>,
     ) {
         let (mbw, mbh) = (self.st.mbw, self.st.mbh);
@@ -967,7 +989,7 @@ impl Encoder {
         };
         let qp = self.frame_qp(true);
         let t = self.ticks(index);
-        let res = self.cfg.time_base as i64;
+        let res = i64::from(self.cfg.time_base);
         let hdr = VopHeader {
             vop_type: VopType::B,
             modulo_time_base: (t / res - self.prev_ref_sec) as u32,
@@ -1107,7 +1129,7 @@ impl Encoder {
         }
         let col = {
             let v = future.motion.mv[(2 * mby) * 2 * self.st.mbw + 2 * mbx];
-            [v[0] as i32, v[1] as i32]
+            [i32::from(v[0]), i32::from(v[1])]
         };
         let scale = |n: i32| {
             if trd != 0 {
@@ -1193,11 +1215,11 @@ impl Encoder {
         let sad = |p: &[u8; 256]| -> u32 {
             ys.iter()
                 .zip(p)
-                .map(|(&a, &b)| (a as i32 - b as i32).unsigned_abs())
+                .map(|(&a, &b)| (i32::from(a) - i32::from(b)).unsigned_abs())
                 .sum()
         };
         let lambda = qp;
-        let field_bit = self.cfg.interlaced as u32;
+        let field_bit = u32::from(self.cfg.interlaced);
         let direct_cost = if field_col && !self.cfg.field_direct {
             u32::MAX
         } else {
@@ -1316,7 +1338,7 @@ impl Encoder {
         if mode == BMode::Direct && cbp == 0 {
             w.put(1, 1);
         } else {
-            w.put(2, if cbp == 0 { 0b01 } else { 0b00 });
+            w.put(2, u32::from(cbp == 0));
             match mode {
                 BMode::Direct => w.put(1, 1),
                 BMode::Interpolate => w.put(2, 0b01),
@@ -1324,7 +1346,7 @@ impl Encoder {
                 BMode::Forward => w.put(4, 0b0001),
             }
             if cbp != 0 {
-                w.put(6, cbp as u32);
+                w.put(6, u32::from(cbp));
                 if mode != BMode::Direct {
                     w.put(1, 0); // dbquant: no change
                 }
@@ -1336,15 +1358,15 @@ impl Encoder {
             if self.cfg.interlaced {
                 // interlaced_information()
                 if cbp != 0 {
-                    w.put(1, field_dct as u32);
+                    w.put(1, u32::from(field_dct));
                 }
                 if mode != BMode::Direct {
-                    w.put(1, field_pred_mb as u32);
+                    w.put(1, u32::from(field_pred_mb));
                     if field_pred_mb {
                         for d in 0..2 {
                             if uses[d] {
-                                w.put(1, fields[d].1[0] as u32);
-                                w.put(1, fields[d].1[1] as u32);
+                                w.put(1, u32::from(fields[d].1[0]));
+                                w.put(1, u32::from(fields[d].1[1]));
                             }
                         }
                     }
@@ -1402,7 +1424,7 @@ impl Encoder {
         let field_dct = self.cfg.interlaced && {
             let mut ys = [0u8; 256];
             luma_mb(src, mbx, mby, &mut ys);
-            prefer_field_dct(&ys.map(|v| v as i16))
+            prefer_field_dct(&ys.map(i16::from))
         };
         let mut levels = [[0i16; 64]; 6];
         let mut preds: [Option<IntraPred>; 6] = [None; 6];
@@ -1410,7 +1432,7 @@ impl Encoder {
             let mut b = source_block_f(src, mbx, mby, k, field_dct);
             fdct(&mut b);
             let scaler = dc_scaler(qp, k < 4) as i32;
-            let dc = round_div(b[0] as i32, scaler).clamp(0, 2047 / scaler);
+            let dc = round_div(i32::from(b[0]), scaler).clamp(0, 2047 / scaler);
             self.quantise(&mut b, qp, true);
             b[0] = dc as i16;
             preds[k] = Some(self.st.intra_pred(mbx, mby, k, self.slice));
@@ -1426,7 +1448,7 @@ impl Encoder {
             if let Some((v, qpn)) = p.ac {
                 for i in 1..8 {
                     let idx = if p.dir == Dir::Up { i } else { i * 8 };
-                    let o = levels[k][idx] as i32;
+                    let o = i32::from(levels[k][idx]);
                     let d = o - ac_pred_value(v[i - 1], qpn, qp);
                     gain += o.abs() - d.abs();
                     ok &= d.abs() <= 2047;
@@ -1441,7 +1463,7 @@ impl Encoder {
         for k in 0..6 {
             let p = preds[k].unwrap();
             let scaler = dc_scaler(qp, k < 4) as i32;
-            dc_diff[k] = levels[k][0] as i32 - round_div(p.dc, scaler);
+            dc_diff[k] = i32::from(levels[k][0]) - round_div(p.dc, scaler);
             if ac_pred {
                 scans[k] = if p.dir == Dir::Up {
                     &ALT_HORIZONTAL
@@ -1452,7 +1474,7 @@ impl Encoder {
                     for i in 1..8 {
                         let idx = if p.dir == Dir::Up { i } else { i * 8 };
                         coded[k][idx] =
-                            (levels[k][idx] as i32 - ac_pred_value(v[i - 1], qpn, qp)) as i16;
+                            (i32::from(levels[k][idx]) - ac_pred_value(v[i - 1], qpn, qp)) as i16;
                     }
                 }
             }
@@ -1501,7 +1523,7 @@ impl Encoder {
         for k in 0..6 {
             let mut b = source_block(src, mbx, mby, k);
             fdct(&mut b);
-            let dc = round_div(b[0] as i32, 8).clamp(1, 254);
+            let dc = round_div(i32::from(b[0]), 8).clamp(1, 254);
             quantise_h263(&mut b, qp, true);
             for v in &mut b[1..] {
                 *v = (*v).clamp(-127, 127);
@@ -1569,18 +1591,13 @@ impl Encoder {
         let pred0 = self.st.mv_pred(mbx, mby, 0, self.slice);
         let mut px = MbPix::new();
         let qpel = self.cfg.quarter_sample;
-        match field {
-            Some((fmv, fref)) => {
-                predict_fields(rf, mbx, mby, &fmv, fref, h.rounding, qpel, &mut px)
-            }
-            None => {
-                predict_mb(rf, mbx, mby, &mvs, four, h.rounding, qpel, &mut px);
-                if self.cfg.obmc {
-                    let remote = crate::obmc::remote_vectors(&self.st, mbx, mby, &mvs, |_| false);
-                    crate::obmc::predict_luma(
-                        rf, mbx, mby, &mvs, &remote, h.rounding, qpel, &mut px.y,
-                    );
-                }
+        if let Some((fmv, fref)) = field {
+            predict_fields(rf, mbx, mby, &fmv, fref, h.rounding, qpel, &mut px);
+        } else {
+            predict_mb(rf, mbx, mby, &mvs, four, h.rounding, qpel, &mut px);
+            if self.cfg.obmc {
+                let remote = crate::obmc::remote_vectors(&self.st, mbx, mby, &mvs, |_| false);
+                crate::obmc::predict_luma(rf, mbx, mby, &mvs, &remote, h.rounding, qpel, &mut px.y);
             }
         }
         let field_dct = self.cfg.interlaced && prefer_field_dct(&luma_residual(src, mbx, mby, &px));
@@ -1606,7 +1623,7 @@ impl Encoder {
         if syn.sh {
             // H.263's escape codes levels up to 127; reconstruct what is
             // coded.
-            for lv in levels.iter_mut() {
+            for lv in &mut levels {
                 for v in lv.iter_mut() {
                     *v = (*v).clamp(-127, 127);
                 }
@@ -1722,7 +1739,7 @@ impl Search<'_> {
         let pred0 = st.mv_pred(mbx, mby, 0, self.slice);
         let mbw = st.mbw;
         let prev = self.prev_mv[(2 * mby) * 2 * mbw + 2 * mbx];
-        let mut cands = [[prev[0] as i32, prev[1] as i32]; 4];
+        let mut cands = [[i32::from(prev[0]), i32::from(prev[1])]; 4];
         let mut n = 1;
         if mbx > 0 {
             cands[n] = st.get_mv(mbx - 1, mby, 1);
@@ -1741,10 +1758,10 @@ impl Search<'_> {
         // its own mean is clearly below the best prediction error.
         let mut ys = [0u8; 256];
         luma_mb(src, mbx, mby, &mut ys);
-        let mean = ys.iter().map(|&v| v as u32).sum::<u32>() / 256;
+        let mean = ys.iter().map(|&v| u32::from(v)).sum::<u32>() / 256;
         let dev: u32 = ys
             .iter()
-            .map(|&v| (v as i32 - mean as i32).unsigned_abs())
+            .map(|&v| (i32::from(v) - mean as i32).unsigned_abs())
             .sum();
         if dev + 500 < sad16 {
             return Plan {
@@ -2008,7 +2025,7 @@ impl Search<'_> {
     ) -> u32 {
         let fld = mc::Field {
             frame: rf.ref_plane(0),
-            parity: parity as usize,
+            parity: usize::from(parity),
         };
         let (x, y) = (mbx as i32 * 16, mby as i32 * 8);
         let isa = Isa::best();
@@ -2126,7 +2143,7 @@ fn source_block(src: &Pic, mbx: usize, mby: usize, k: usize) -> [i16; 64] {
     let mut b = [0i16; 64];
     for (r, row) in b.as_chunks_mut::<8>().0.iter_mut().enumerate() {
         for (d, &v) in row.iter_mut().zip(&p[o + r * s..o + r * s + 8]) {
-            *d = v as i16;
+            *d = i16::from(v);
         }
     }
     b
@@ -2143,7 +2160,7 @@ fn source_block_f(src: &Pic, mbx: usize, mby: usize, k: usize, field_dct: bool) 
     let mut b = [0i16; 64];
     for r in 0..8 {
         for c in 0..8 {
-            b[r * 8 + c] = src.y[o + 2 * r * s + c] as i16;
+            b[r * 8 + c] = i16::from(src.y[o + 2 * r * s + c]);
         }
     }
     b
@@ -2157,7 +2174,7 @@ fn pred_block_f(px: &MbPix, k: usize, field_dct: bool) -> [i16; 64] {
     let mut b = [0i16; 64];
     for r in 0..8 {
         for c in 0..8 {
-            b[r * 8 + c] = px.y[((k >> 1) + 2 * r) * 16 + (k & 1) * 8 + c] as i16;
+            b[r * 8 + c] = i16::from(px.y[((k >> 1) + 2 * r) * 16 + (k & 1) * 8 + c]);
         }
     }
     b
@@ -2169,7 +2186,7 @@ fn luma_residual(src: &Pic, mbx: usize, mby: usize, px: &MbPix) -> [i16; 256] {
     luma_mb(src, mbx, mby, &mut ys);
     let mut d = [0i16; 256];
     for i in 0..256 {
-        d[i] = ys[i] as i16 - px.y[i] as i16;
+        d[i] = i16::from(ys[i]) - i16::from(px.y[i]);
     }
     d
 }
@@ -2182,7 +2199,7 @@ fn prefer_field_dct(y: &[i16; 256]) -> bool {
         (0..16 - gap)
             .map(|r| {
                 (0..16)
-                    .map(|c| (y[r * 16 + c] - y[(r + gap) * 16 + c]).unsigned_abs() as i32)
+                    .map(|c| i32::from((y[r * 16 + c] - y[(r + gap) * 16 + c]).unsigned_abs()))
                     .sum::<i32>()
             })
             .sum()
@@ -2196,11 +2213,11 @@ fn pred_block(px: &MbPix, k: usize) -> [i16; 64] {
     let mut b = [0i16; 64];
     for r in 0..8 {
         for c in 0..8 {
-            b[r * 8 + c] = match k {
+            b[r * 8 + c] = i16::from(match k {
                 0..=3 => px.y[((k >> 1) * 8 + r) * 16 + (k & 1) * 8 + c],
                 4 => px.cb[r * 8 + c],
                 _ => px.cr[r * 8 + c],
-            } as i16;
+            });
         }
     }
     b

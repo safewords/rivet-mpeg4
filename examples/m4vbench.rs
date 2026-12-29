@@ -108,7 +108,7 @@ fn load(path: &str, w: u32, h: u32, n: usize) -> Vec<Frame> {
 
 fn fnv(h: &mut u64, d: &[u8]) {
     for &b in d {
-        *h ^= b as u64;
+        *h ^= u64::from(b);
         *h = h.wrapping_mul(0x100_0000_01b3);
     }
 }

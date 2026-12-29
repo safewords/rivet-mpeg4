@@ -66,7 +66,7 @@ impl Pic {
     /// That area is the whole reconstructed macroblock grid, not the VOL's
     /// width and height: for a size that is not a multiple of 16 the
     /// samples decoded past the VOP's right and bottom edges are part of
-    /// the reference. DivX 5 streams of such sizes drift at the bottom
+    /// the reference. `DivX` 5 streams of such sizes drift at the bottom
     /// edge when padding starts at the VOP boundary instead, and decode
     /// cleanly this way.
     /// Copies `band`, a picture one macroblock row high and as wide as

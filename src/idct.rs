@@ -26,8 +26,8 @@ mod tests {
     impl Ieee1180Rand {
         fn next(&mut self, l: i64, h: i64) -> i64 {
             self.0 = self.0.wrapping_mul(1_103_515_245).wrapping_add(12345);
-            let i = (self.0 & 0x7fff_fffe) as f64;
-            let x = i / (0x7fff_ffff as f64) * (l + h + 1) as f64;
+            let i = f64::from(self.0 & 0x7fff_fffe);
+            let x = i / f64::from(0x7fff_ffff) * (l + h + 1) as f64;
             x as i64 - l
         }
     }
@@ -93,7 +93,7 @@ mod tests {
         let mut peak = 0;
         for _ in 0..blocks {
             let mut x = [0.0; 64];
-            for v in x.iter_mut() {
+            for v in &mut x {
                 *v = (rng.next(l, h) * sign) as f64;
             }
             let f = ref_fdct(&x, &c);
@@ -108,7 +108,7 @@ mod tests {
             crate::dsp::idct_with(isa, &mut blk);
             for i in 0..64 {
                 let refv = (r[i].round() as i64).clamp(-256, 255);
-                let test = (blk[i] as i64).clamp(-256, 255);
+                let test = i64::from(blk[i]).clamp(-256, 255);
                 let e = test - refv;
                 peak = peak.max(e.abs());
                 err[i] += e;
@@ -173,7 +173,7 @@ mod tests {
         let mut rng = Ieee1180Rand(7);
         for _ in 0..500 {
             let mut b = [0i16; 64];
-            for v in b.iter_mut() {
+            for v in &mut b {
                 *v = rng.next(255, 255) as i16;
             }
             let orig = b;

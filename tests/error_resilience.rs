@@ -15,7 +15,7 @@ const W: u32 = 176;
 const H: u32 = 144;
 
 fn bit(d: &[u8], i: usize) -> u32 {
-    (d[i >> 3] >> (7 - (i & 7)) & 1) as u32
+    u32::from(d[i >> 3] >> (7 - (i & 7)) & 1)
 }
 
 fn bits(d: &[u8], i: usize, n: usize) -> u32 {
@@ -121,7 +121,7 @@ fn damage(
         .unwrap();
     let vop = &mut aus[au][vop_at..];
     let (t0, e) = texture_range(vop, marker, marker_len, resync_len);
-    let mid = (t0 + e) / 2;
+    let mid = usize::midpoint(t0, e);
     println!(
         "partitions 2 and 3 at bits {t0}..{e} ({} bits), damaged at {mid}",
         e - t0
@@ -229,7 +229,7 @@ fn damage_stays_in_its_packet() {
         d.backward,
         d.discarded
     );
-    assert!(!d.differing.is_empty());
+    assert_ne!(d.differing, [] as [usize; 0]);
     assert!(d.differing.len() as u64 <= d.discarded);
     // The first packet was damaged: nothing beyond it differs.
     assert!(*d.differing.last().unwrap() < 60);

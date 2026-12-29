@@ -7,6 +7,15 @@
 //! documentation describes are in bounds (`super` asserts both before
 //! calling).
 
+#![allow(
+    clippy::cast_ptr_alignment,
+    reason = "every pointer cast here to a wider type goes to an unaligned load, store or gather"
+)]
+
+#[allow(
+    clippy::wildcard_imports,
+    reason = "the intrinsics carry the instruction set's own names; a list would repeat every one the kernels use"
+)]
 use std::arch::x86_64::*;
 
 use super::Interp;
@@ -181,7 +190,7 @@ unsafe fn idct_body(b: &mut [i16; 64]) -> bool {
     // SAFETY: SSE2 only; the eight 16-byte loads and stores are the 128
     // bytes of `b`.
     unsafe {
-        let p = b.as_mut_ptr() as *mut __m128i;
+        let p = b.as_mut_ptr().cast::<__m128i>();
         let x: [__m128i; 8] = std::array::from_fn(|r| _mm_loadu_si128(p.add(r)));
         if !in_range(&x) {
             return false;
@@ -255,7 +264,7 @@ unsafe fn fdct_pass_s(s: &[__m128i; 4], d: &[__m128i; 4]) -> [[__m128i; 2]; 8] {
 unsafe fn fdct_body(b: &mut [i16; 64]) -> bool {
     // SAFETY: SSE2 only; the loads and stores are the 128 bytes of `b`.
     unsafe {
-        let p = b.as_mut_ptr() as *mut __m128i;
+        let p = b.as_mut_ptr().cast::<__m128i>();
         let x: [__m128i; 8] = std::array::from_fn(|r| _mm_loadu_si128(p.add(r)));
         if !in_range(&x) {
             return false;
@@ -320,7 +329,7 @@ unsafe fn fdct_body(b: &mut [i16; 64]) -> bool {
 pub(super) unsafe fn idct_sse41(b: &mut [i16; 64]) {
     // SAFETY: the features are enabled here.
     if !unsafe { idct_body(b) } {
-        scalar::idct(b)
+        scalar::idct(b);
     }
 }
 
@@ -330,7 +339,7 @@ pub(super) unsafe fn idct_sse41(b: &mut [i16; 64]) {
 pub(super) unsafe fn idct_avx2(b: &mut [i16; 64]) {
     // SAFETY: the features are enabled here.
     if !unsafe { idct_body(b) } {
-        scalar::idct(b)
+        scalar::idct(b);
     }
 }
 
@@ -340,7 +349,7 @@ pub(super) unsafe fn idct_avx2(b: &mut [i16; 64]) {
 pub(super) unsafe fn fdct_sse41(b: &mut [i16; 64]) {
     // SAFETY: the features are enabled here.
     if !unsafe { fdct_body(b) } {
-        scalar::fdct(b)
+        scalar::fdct(b);
     }
 }
 
@@ -350,7 +359,7 @@ pub(super) unsafe fn fdct_sse41(b: &mut [i16; 64]) {
 pub(super) unsafe fn fdct_avx2(b: &mut [i16; 64]) {
     // SAFETY: the features are enabled here.
     if !unsafe { fdct_body(b) } {
-        scalar::fdct(b)
+        scalar::fdct(b);
     }
 }
 
@@ -394,7 +403,7 @@ const H8: [[i8; 16]; 4] = htabs(8, 0, 0);
 #[inline(always)]
 unsafe fn ld(p: *const u8) -> __m128i {
     // SAFETY: the caller's pointer has 16 readable bytes.
-    unsafe { _mm_loadu_si128(p as *const __m128i) }
+    unsafe { _mm_loadu_si128(p.cast::<__m128i>()) }
 }
 
 /// `(a + b + 1 - rc) >> 1` per byte (`rcm` all `rc`).
@@ -413,7 +422,7 @@ unsafe fn hfilt(a: __m128i, t: &[[i8; 16]; 4], coef: &[__m128i; 4], rnd: __m128i
     unsafe {
         let mut s = _mm_setzero_si128();
         for p in 0..4 {
-            let idx = _mm_loadu_si128(t[p].as_ptr() as *const __m128i);
+            let idx = _mm_loadu_si128(t[p].as_ptr().cast::<__m128i>());
             s = _mm_add_epi16(s, _mm_maddubs_epi16(_mm_shuffle_epi8(a, idx), coef[p]));
         }
         _mm_srai_epi16(_mm_add_epi16(s, rnd), 5)
@@ -426,9 +435,9 @@ unsafe fn st(p: *mut u8, v: __m128i, bw: usize) {
     // SAFETY: the caller's pointer has `bw` writable bytes.
     unsafe {
         if bw == 16 {
-            _mm_storeu_si128(p as *mut __m128i, v)
+            _mm_storeu_si128(p.cast::<__m128i>(), v);
         } else {
-            _mm_storel_epi64(p as *mut __m128i, v)
+            _mm_storel_epi64(p.cast::<__m128i>(), v);
         }
     }
 }
@@ -439,9 +448,9 @@ unsafe fn ldw(p: *const u8, bw: usize) -> __m128i {
     // SAFETY: the caller's pointer has `bw` readable bytes.
     unsafe {
         if bw == 16 {
-            _mm_loadu_si128(p as *const __m128i)
+            _mm_loadu_si128(p.cast::<__m128i>())
         } else {
-            _mm_loadl_epi64(p as *const __m128i)
+            _mm_loadl_epi64(p.cast::<__m128i>())
         }
     }
 }
@@ -449,7 +458,7 @@ unsafe fn ldw(p: *const u8, bw: usize) -> __m128i {
 #[inline(always)]
 unsafe fn qpel_body(win: &[u8], off: usize, ws: usize, a: Interp, out: &mut [u8], os: usize) {
     let Interp { bw, bh, fx, fy, .. } = a;
-    let rc = a.rounding as i32;
+    let rc = i32::from(a.rounding);
     // SAFETY: SSSE3 / SSE4.1 (the callers' target features). The window
     // reads are within `QPEL_READ` bytes of each of its `bh + 1` rows and
     // the writes within `bw` bytes of each of `bh` output rows, which
@@ -466,7 +475,7 @@ unsafe fn qpel_body(win: &[u8], off: usize, ws: usize, a: Interp, out: &mut [u8]
         let rnd = _mm_set1_epi16((16 - rc) as i16);
         let rcm = _mm_set1_epi8(rc as i8);
         let coef: [__m128i; 4] = std::array::from_fn(|p| {
-            _mm_set1_epi16(((TAPS[p][1] as i16) << 8) | (TAPS[p][0] as u8 as i16))
+            _mm_set1_epi16((i16::from(TAPS[p][1]) << 8) | i16::from(TAPS[p][0] as u8))
         });
         let mut hq = [0u8; 17 * 16];
         let h = hq.as_mut_ptr();
@@ -492,7 +501,7 @@ unsafe fn qpel_body(win: &[u8], off: usize, ws: usize, a: Interp, out: &mut [u8]
                     _ => avg(half, ld(p.add(1)), rcm),
                 }
             };
-            _mm_storeu_si128(h.add(r * 16) as *mut __m128i, v);
+            _mm_storeu_si128(h.add(r * 16).cast::<__m128i>(), v);
         }
         // Pass 2: down the columns. The mirrored rows E[i] = hq[m(i - 3)]
         // interleaved in pairs P[s] = (E[s], E[s + 1]) byte by byte
@@ -568,9 +577,9 @@ pub(super) unsafe fn qpel_avx2(
     // SAFETY: as documented.
     unsafe {
         if a.bw == 16 && (a.fx | a.fy) != 0 {
-            qpel16_avx2(win, off, ws, a, out, os)
+            qpel16_avx2(win, off, ws, a, out, os);
         } else {
-            qpel_body(win, off, ws, a, out, os)
+            qpel_body(win, off, ws, a, out, os);
         }
     }
 }
@@ -593,7 +602,7 @@ unsafe fn round_pack16(s: __m256i, rnd: __m256i) -> __m128i {
 #[target_feature(enable = "avx2")]
 unsafe fn qpel16_avx2(win: &[u8], off: usize, ws: usize, a: Interp, out: &mut [u8], os: usize) {
     let Interp { bh, fx, fy, .. } = a;
-    let rc = a.rounding as i32;
+    let rc = i32::from(a.rounding);
     // SAFETY: as `qpel_body`: the window reads are within `QPEL_READ`
     // bytes of each of its `bh + 1` rows, the writes 16 bytes of each of
     // `bh` output rows (asserted by `super::qpel_block`); `hq` holds 17
@@ -604,12 +613,12 @@ unsafe fn qpel16_avx2(win: &[u8], off: usize, ws: usize, a: Interp, out: &mut [u
         let rnd = _mm256_set1_epi16((16 - rc) as i16);
         let rcm = _mm_set1_epi8(rc as i8);
         let coef: [__m256i; 4] = std::array::from_fn(|p| {
-            _mm256_set1_epi16(((TAPS[p][1] as i16) << 8) | (TAPS[p][0] as u8 as i16))
+            _mm256_set1_epi16((i16::from(TAPS[p][1]) << 8) | i16::from(TAPS[p][0] as u8))
         });
         let tabs: [__m256i; 4] = std::array::from_fn(|p| {
             _mm256_loadu2_m128i(
-                H16[1][p].as_ptr() as *const __m128i,
-                H16[0][p].as_ptr() as *const __m128i,
+                H16[1][p].as_ptr().cast::<__m128i>(),
+                H16[0][p].as_ptr().cast::<__m128i>(),
             )
         });
         let mut hq = [0u8; 17 * 16];
@@ -640,9 +649,9 @@ unsafe fn qpel16_avx2(win: &[u8], off: usize, ws: usize, a: Interp, out: &mut [u
                 }
             };
             if fy == 0 {
-                _mm_storeu_si128(dst.add(r * os) as *mut __m128i, v);
+                _mm_storeu_si128(dst.add(r * os).cast::<__m128i>(), v);
             } else {
-                _mm_storeu_si128(h.add(r * 16) as *mut __m128i, v);
+                _mm_storeu_si128(h.add(r * 16).cast::<__m128i>(), v);
             }
         }
         if fy == 0 {
@@ -672,7 +681,7 @@ unsafe fn qpel16_avx2(win: &[u8], off: usize, ws: usize, a: Interp, out: &mut [u
                 2 => half,
                 _ => avg(half, ld(h.add((r + 1) * 16)), rcm),
             };
-            _mm_storeu_si128(dst.add(r * os) as *mut __m128i, v);
+            _mm_storeu_si128(dst.add(r * os).cast::<__m128i>(), v);
         }
     }
 }
@@ -680,7 +689,7 @@ unsafe fn qpel16_avx2(win: &[u8], off: usize, ws: usize, a: Interp, out: &mut [u
 #[inline(always)]
 unsafe fn halfpel_body(win: &[u8], off: usize, ws: usize, a: Interp, out: &mut [u8], os: usize) {
     let Interp { bw, bh, fx, fy, .. } = a;
-    let rc = a.rounding as i32;
+    let rc = i32::from(a.rounding);
     // SAFETY: SSE2 / SSE4.1. Each read is within the `bw + 1` samples of
     // one of the window's `bh + 1` rows, each write within `bw` bytes of
     // one of `bh` output rows, as `super::halfpel_block` asserts.
@@ -797,9 +806,12 @@ pub(super) unsafe fn sad_sse2(
 /// GMC's bilinear samples over a block, eight lanes at a time: the warped
 /// positions from `super::WarpLanes` (lane `k` of a row's block `b` at
 /// column `8 b + k`), the two rows of each 2x2 neighbourhood gathered, and
-/// the scalar bilinear sum multiplied out:
-/// `((s - ri)(s - rj) a + ri (s - rj) b + (s - ri) rj c + ri rj d + s^2/2
-/// - rounding) >> 2 rho`, the same integers.
+/// the scalar bilinear sum multiplied out, the same integers:
+///
+/// ```text
+/// ((s - ri)(s - rj) a + ri (s - rj) b + (s - ri) rj c + ri rj d
+///     + s^2/2 - rounding) >> 2 rho
+/// ```
 ///
 /// # Safety
 /// The CPU has AVX2; `super::gmc_lanes` accepted the block (every value
@@ -818,7 +830,7 @@ pub(super) unsafe fn gmc_block_avx2(
     cols: usize,
 ) {
     let s = 1i32 << rho;
-    let round = _mm256_set1_epi32(s * s / 2 - rounding as i32);
+    let round = _mm256_set1_epi32(s * s / 2 - i32::from(rounding));
     let lanes = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
     let mask = _mm256_set1_epi32(s - 1);
     let sv = _mm256_set1_epi32(s);
@@ -859,8 +871,8 @@ pub(super) unsafe fn gmc_block_avx2(
             let (top, bot) = unsafe {
                 let p = plane.as_ptr();
                 (
-                    _mm256_i32gather_epi32::<1>(p as *const i32, idx),
-                    _mm256_i32gather_epi32::<1>(p.add(stride) as *const i32, idx),
+                    _mm256_i32gather_epi32::<1>(p.cast::<i32>(), idx),
+                    _mm256_i32gather_epi32::<1>(p.add(stride).cast::<i32>(), idx),
                 )
             };
             let a = _mm256_and_si256(top, byte);
@@ -881,7 +893,7 @@ pub(super) unsafe fn gmc_block_avx2(
                 _mm256_extracti128_si256::<1>(p8),
             );
             // SAFETY: `o` is eight bytes.
-            unsafe { _mm_storel_epi64(o.as_mut_ptr() as *mut __m128i, res) };
+            unsafe { _mm_storel_epi64(o.as_mut_ptr().cast::<__m128i>(), res) };
         }
     }
 }

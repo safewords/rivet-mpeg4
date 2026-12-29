@@ -383,19 +383,19 @@ pub(crate) const LMAX_INTER: [&[u8]; 2] = [
 /// LMAX(last, run): 0 where the table has no code for that run.
 #[inline]
 pub(crate) fn lmax(intra: bool, last: bool, run: usize) -> u32 {
-    let t = if intra { LMAX_INTRA } else { LMAX_INTER }[last as usize];
-    t.get(run).copied().unwrap_or(0) as u32
+    let t = if intra { LMAX_INTRA } else { LMAX_INTER }[usize::from(last)];
+    u32::from(t.get(run).copied().unwrap_or(0))
 }
 
 /// RMAX(last, level) for escape mode 2 (Tables B-21 / B-22): the longest
 /// run the table codes directly with that `|level|`; `None` when it codes
 /// no run at all for it.
 pub(crate) fn rmax(intra: bool, last: bool, level: u32) -> Option<u32> {
-    let t = if intra { LMAX_INTRA } else { LMAX_INTER }[last as usize];
+    let t = if intra { LMAX_INTRA } else { LMAX_INTER }[usize::from(last)];
     // The longest run whose LMAX reaches `level`: LMAX does not increase
     // with run, so that is the last index with lmax >= level.
     t.iter()
-        .rposition(|&l| l as u32 >= level && level >= 1)
+        .rposition(|&l| u32::from(l) >= level && level >= 1)
         .map(|r| r as u32)
 }
 
@@ -461,7 +461,7 @@ pub(crate) fn dc_scaler(qp: u32, luma: bool) -> u32 {
     } else {
         match qp {
             0..=4 => 8,
-            5..=24 => (qp + 13) / 2,
+            5..=24 => u32::midpoint(qp, 13),
             _ => qp - 6,
         }
     }
@@ -692,7 +692,7 @@ pub(crate) fn code(s: &str) -> (u32, u32) {
     for c in s.bytes() {
         match c {
             b'0' | b'1' => {
-                v = (v << 1) | (c - b'0') as u32;
+                v = (v << 1) | u32::from(c - b'0');
                 n += 1;
             }
             b' ' => {}
@@ -785,8 +785,8 @@ mod tests {
         assert!(ki > 0.99 && ki < 1.0, "{ki}");
         let mut a: Vec<_> = TCOEF_INTER.iter().map(|e| code(e.0)).collect();
         let mut b: Vec<_> = TCOEF_INTRA.iter().map(|e| code(e.0)).collect();
-        a.sort();
-        b.sort();
+        a.sort_unstable();
+        b.sort_unstable();
         assert_eq!(a, b, "the intra table reuses the inter codewords");
     }
 
@@ -798,7 +798,10 @@ mod tests {
             let mut seen = std::collections::HashSet::new();
             for e in t {
                 assert!(seen.insert((e.1, e.2, e.3)), "duplicate event {e:?}");
-                assert!(e.3 as u32 <= lmax(intra, e.1 == 1, e.2 as usize), "{e:?}");
+                assert!(
+                    u32::from(e.3) <= lmax(intra, e.1 == 1, e.2 as usize),
+                    "{e:?}"
+                );
             }
             let count: u32 = [false, true]
                 .iter()
@@ -855,7 +858,10 @@ mod tests {
         for w in ZIGZAG.windows(2) {
             let (r0, c0) = (w[0] / 8, w[0] % 8);
             let (r1, c1) = (w[1] / 8, w[1] % 8);
-            assert!((r0 as i32 - r1 as i32).abs() <= 1 && (c0 as i32 - c1 as i32).abs() <= 1);
+            assert!(
+                (i32::from(r0) - i32::from(r1)).abs() <= 1
+                    && (i32::from(c0) - i32::from(c1)).abs() <= 1
+            );
         }
         // Alternate-horizontal is alternate-vertical transposed.
         for i in 0..64 {
@@ -1028,7 +1034,7 @@ mod tests {
                         .filter(|e| e.0 == last && e.1 == run)
                         .map(|e| e.2)
                         .collect();
-                    lv.sort();
+                    lv.sort_unstable();
                     assert!(lv.iter().enumerate().all(|(i, &v)| v as usize == i + 1));
                 }
             }
@@ -1039,7 +1045,7 @@ mod tests {
                 .map(|e| if intra { e.1 } else { e.2 })
                 .filter(|e| e.0 == 1)
                 .collect();
-            v.sort();
+            v.sort_unstable();
             v
         };
         assert_eq!(l1(true), l1(false));

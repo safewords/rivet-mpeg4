@@ -63,7 +63,7 @@ pub(crate) fn mcbpc_i() -> &'static Vlc {
             "MCBPC (I)",
             tables::MCBPC_I.iter().map(|&(s, t, c)| {
                 let (b, l) = code(s);
-                (b, l, (t as u32) << 2 | c as u32)
+                (b, l, u32::from(t) << 2 | u32::from(c))
             }),
         )
     })
@@ -76,7 +76,7 @@ pub(crate) fn mcbpc_p() -> &'static Vlc {
             "MCBPC (P)",
             tables::MCBPC_P.iter().map(|&(s, t, c)| {
                 let (b, l) = code(s);
-                (b, l, (t as u32) << 2 | c as u32)
+                (b, l, u32::from(t) << 2 | u32::from(c))
             }),
         )
     })
@@ -90,7 +90,7 @@ pub(crate) fn cbpy() -> &'static Vlc {
             "CBPY",
             tables::CBPY.iter().map(|&(s, v)| {
                 let (b, l) = code(s);
-                (b, l, v as u32)
+                (b, l, u32::from(v))
             }),
         )
     })
@@ -161,7 +161,11 @@ pub(crate) fn tcoef(intra: bool) -> &'static Vlc {
             t.iter()
                 .map(|&(s, last, run, level)| {
                     let (b, l) = code(s);
-                    (b, l, (last as u32) << 16 | (run as u32) << 8 | level as u32)
+                    (
+                        b,
+                        l,
+                        u32::from(last) << 16 | u32::from(run) << 8 | u32::from(level),
+                    )
                 })
                 .chain(std::iter::once((esc.0, esc.1, ESCAPE))),
         )
@@ -180,7 +184,7 @@ impl TcoefEnc {
         if run >= 64 || level == 0 || level >= 32 {
             return None;
         }
-        let c = self.codes[(last as usize * 64 + run as usize) * 32 + level as usize];
+        let c = self.codes[(usize::from(last) * 64 + run as usize) * 32 + level as usize];
         (c.1 != 0).then_some(c)
     }
 }
@@ -207,7 +211,7 @@ pub(crate) fn tcoef_enc(intra: bool) -> &'static TcoefEnc {
 /// [`tcoef`]: `last << 16 | run << 8 | level`, or [`ESCAPE`] for `0000`.
 pub(crate) fn rvlc(intra: bool, backward: bool) -> &'static Vlc {
     static T: [OnceLock<Vlc>; 4] = [const { OnceLock::new() }; 4];
-    T[intra as usize * 2 + backward as usize].get_or_init(|| {
+    T[usize::from(intra) * 2 + usize::from(backward)].get_or_init(|| {
         let rev = |(b, l): (u32, u32)| -> (u32, u32) {
             if backward {
                 (b.reverse_bits() >> (32 - l), l)
@@ -223,7 +227,11 @@ pub(crate) fn rvlc(intra: bool, backward: bool) -> &'static Vlc {
                 .map(|&(s, i, p)| {
                     let (last, run, level) = if intra { i } else { p };
                     let (b, l) = rev(code(s));
-                    (b, l, (last as u32) << 16 | (run as u32) << 8 | level as u32)
+                    (
+                        b,
+                        l,
+                        u32::from(last) << 16 | u32::from(run) << 8 | u32::from(level),
+                    )
                 })
                 .chain(std::iter::once((esc.0, esc.1, ESCAPE))),
         )
@@ -233,7 +241,7 @@ pub(crate) fn rvlc(intra: bool, backward: bool) -> &'static Vlc {
 /// Encoder lookup for the reversible table, as [`tcoef_enc`].
 pub(crate) fn rvlc_enc(intra: bool) -> &'static TcoefEnc {
     static T: [OnceLock<TcoefEnc>; 2] = [const { OnceLock::new() }; 2];
-    T[intra as usize].get_or_init(|| {
+    T[usize::from(intra)].get_or_init(|| {
         let mut codes = vec![(0, 0); 2 * 64 * 32];
         for &(s, i, p) in tables::RVLC_TCOEF {
             let (last, run, level) = if intra { i } else { p };
@@ -263,10 +271,13 @@ mod tests {
                 let bytes = w.into_bytes();
                 let mut r = BitReader::new(&bytes);
                 let v = tcoef(intra).decode(&mut r).unwrap();
-                assert_eq!(v, (last as u32) << 16 | (run as u32) << 8 | level as u32);
+                assert_eq!(
+                    v,
+                    u32::from(last) << 16 | u32::from(run) << 8 | u32::from(level)
+                );
                 assert_eq!(r.pos(), l as usize);
                 assert_eq!(
-                    tcoef_enc(intra).get(last == 1, run as u32, level as u32),
+                    tcoef_enc(intra).get(last == 1, u32::from(run), u32::from(level)),
                     Some((b, l))
                 );
             }

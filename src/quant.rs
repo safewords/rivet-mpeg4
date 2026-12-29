@@ -28,7 +28,7 @@ impl Quant {
     /// DC, the selected method for the rest.
     pub fn intra(&self, b: &mut [i16; 64], qp: u32, dc_scaler: u32) {
         let qp = qp as i32;
-        let dc = (b[0] as i32 * dc_scaler as i32).clamp(MIN, MAX);
+        let dc = (i32::from(b[0]) * dc_scaler as i32).clamp(MIN, MAX);
         if self.mpeg {
             // F'' = (2 QF W QP) / 16, truncating; branch-free over the whole
             // block (a zero QF gives zero) so it vectorises, the DC put
@@ -36,11 +36,11 @@ impl Quant {
             let w = &self.intra_matrix;
             let mut sum = 0;
             for i in 0..64 {
-                let f = (2 * b[i] as i32 * w[i] as i32 * qp / 16).clamp(MIN, MAX);
+                let f = (2 * i32::from(b[i]) * i32::from(w[i]) * qp / 16).clamp(MIN, MAX);
                 b[i] = f as i16;
                 sum += f;
             }
-            sum += dc - b[0] as i32;
+            sum += dc - i32::from(b[0]);
             b[0] = dc as i16;
             mismatch(b, sum);
         } else {
@@ -56,9 +56,9 @@ impl Quant {
             let w = &self.inter_matrix;
             let mut sum = 0;
             for i in 0..64 {
-                let q = b[i] as i32;
+                let q = i32::from(b[i]);
                 // F'' = ((2 QF + sign(QF)) W QP) / 16, truncating.
-                let f = ((2 * q + q.signum()) * w[i] as i32 * qp / 16).clamp(MIN, MAX);
+                let f = ((2 * q + q.signum()) * i32::from(w[i]) * qp / 16).clamp(MIN, MAX);
                 b[i] = f as i16;
                 sum += f;
             }
@@ -73,10 +73,10 @@ impl Quant {
 /// `|F| = QP (2 |QF| + 1)`, less one when QP is even.
 #[inline]
 fn h263_ac(b: &mut [i16; 64], qp: i32, from: usize) {
-    let odd_adj = if qp & 1 == 0 { 1 } else { 0 };
+    let odd_adj = i32::from(qp & 1 == 0);
     // A select rather than a branch for zero, so it vectorises.
     for v in &mut b[from..] {
-        let q = *v as i32;
+        let q = i32::from(*v);
         let m = qp * (2 * q.abs() + 1) - odd_adj;
         let f = (if q < 0 { -m } else { m }).clamp(MIN, MAX);
         *v = if q == 0 { 0 } else { f as i16 };
@@ -104,7 +104,7 @@ pub(crate) const fn recip<const K: u32>(d: u32) -> u32 {
 /// product: one vector multiply per lane.)
 #[inline(always)]
 pub(crate) fn rdiv<const K: u32>(a: u32, m: u32) -> u32 {
-    ((a as u64 * m as u64) >> K) as u32
+    ((u64::from(a) * u64::from(m)) >> K) as u32
 }
 
 /// `recip::<32>(2 QP)` for QP 0..=31 (0 unused).
@@ -123,7 +123,7 @@ const H263_RECIP: [u32; 32] = {
 /// what escape mode 3 can code. The intra DC (index 0) is left to the
 /// caller.
 pub(crate) fn quantise_h263(b: &mut [i16; 64], qp: u32, intra: bool) {
-    let from = if intra { 1 } else { 0 };
+    let from = i32::from(intra);
     let Some(&m) = H263_RECIP.get(qp as usize).filter(|_| qp > 0) else {
         return quantise_h263_div(b, qp, intra);
     };
@@ -133,7 +133,7 @@ pub(crate) fn quantise_h263(b: &mut [i16; 64], qp: u32, intra: bool) {
     // vectorises.
     let dc = b[0];
     for v in b.iter_mut() {
-        let c = *v as i32;
+        let c = i32::from(*v);
         let a = (c.abs() - dz).max(0) as u32;
         let l = rdiv::<32>(a, m).min(2047) as i32;
         *v = (if c < 0 { -l } else { l }) as i16;
@@ -146,9 +146,9 @@ pub(crate) fn quantise_h263(b: &mut [i16; 64], qp: u32, intra: bool) {
 /// [`quantise_h263`] by division (the definition), for any QP.
 pub(crate) fn quantise_h263_div(b: &mut [i16; 64], qp: u32, intra: bool) {
     let qp = qp.max(1) as i32;
-    let from = if intra { 1 } else { 0 };
+    let from = usize::from(intra);
     for v in &mut b[from..] {
-        let c = *v as i32;
+        let c = i32::from(*v);
         let a = c.abs();
         let l = if intra {
             a / (2 * qp)
@@ -174,7 +174,7 @@ impl MpegRecips {
         let t = (0..32u32)
             .map(|qp| {
                 [inter_matrix, intra_matrix]
-                    .map(|m| std::array::from_fn(|i| recip::<31>((m[i] as u32 * qp).max(1))))
+                    .map(|m| std::array::from_fn(|i| recip::<31>((u32::from(m[i]) * qp).max(1))))
             })
             .collect();
         MpegRecips {
@@ -197,21 +197,21 @@ pub(crate) fn quantise_mpeg(b: &mut [i16; 64], qp: u32, intra: bool, r: &MpegRec
     } else {
         &r.inter_matrix
     };
-    let from = if intra { 1 } else { 0 };
+    let from = i32::from(intra);
     let Some(t) = r.t.get(qp as usize).filter(|_| qp > 0) else {
         return quantise_mpeg_div(b, qp, intra, matrix);
     };
-    let t = &t[intra as usize];
+    let t = &t[usize::from(intra)];
     let qp = qp as i32;
     // a = 8 |F| (+ W QP / 2) <= 8 * 2^15 + 3952 and W QP <= 7905, so
     // a W QP < 2^31: the multiplications are exact.
-    let half = if intra { 1 } else { 0 };
+    let half = i32::from(intra);
     // The whole block, the intra DC put back after: a loop that
     // vectorises.
     let dc = b[0];
     for i in 0..64 {
-        let c = b[i] as i32;
-        let d = matrix[i] as i32 * qp;
+        let c = i32::from(b[i]);
+        let d = i32::from(matrix[i]) * qp;
         let a = 8 * c.abs() + ((d >> 1) & -half);
         let l = rdiv::<31>(a as u32, t[i]).min(2047) as i32;
         b[i] = (if c < 0 { -l } else { l }) as i16;
@@ -224,10 +224,10 @@ pub(crate) fn quantise_mpeg(b: &mut [i16; 64], qp: u32, intra: bool, r: &MpegRec
 /// [`quantise_mpeg`] by division (the definition), for any QP.
 pub(crate) fn quantise_mpeg_div(b: &mut [i16; 64], qp: u32, intra: bool, matrix: &[u8; 64]) {
     let qp = qp.max(1) as i32;
-    let from = if intra { 1 } else { 0 };
+    let from = usize::from(intra);
     for (v, &w) in b.iter_mut().zip(matrix).skip(from) {
-        let c = *v as i32;
-        let d = (w as i32 * qp).max(1);
+        let c = i32::from(*v);
+        let d = (i32::from(w) * qp).max(1);
         let a = 8 * c.abs();
         let l = if intra { (a + d / 2) / d } else { a / d };
         let l = l.min(2047);
@@ -323,7 +323,7 @@ mod tests {
                 q.inter(&mut r, qp);
                 // Reconstruction is within one step of the input, or zero
                 // inside the dead zone.
-                let err = (r[1] as i32 - c as i32).abs();
+                let err = (i32::from(r[1]) - i32::from(c)).abs();
                 assert!(
                     err <= 2 * qp as i32 + qp as i32 / 2 + 1,
                     "qp {qp} c {c} -> {}",
@@ -367,8 +367,8 @@ mod tests {
                     } else {
                         q.inter(&mut r, qp);
                     }
-                    let step = m[9] as i32 * qp as i32 / 8;
-                    let err = (r[9] as i32 - f).abs();
+                    let step = i32::from(m[9]) * qp as i32 / 8;
+                    let err = (i32::from(r[9]) - f).abs();
                     let bound = if intra { step / 2 + 1 } else { step + 1 };
                     assert!(
                         err <= bound.max(1) || b[9] == 0,

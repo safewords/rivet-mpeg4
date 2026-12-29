@@ -74,7 +74,7 @@ pub(crate) fn put_mvd(w: &mut BitWriter, d: i32, fcode: u32) {
         (((a - 1) >> rs) + 1, (a - 1) & ((1 << rs) - 1))
     };
     put_code(w, tables::MVD[m as usize]);
-    w.put(1, (d < 0) as u32);
+    w.put(1, u32::from(d < 0));
     if rs > 0 {
         w.put(rs, res);
     }
@@ -105,7 +105,7 @@ fn run_levels<'a>(
         if v == 0 {
             run += 1;
         } else {
-            buf[n] = (run, v as i32);
+            buf[n] = (run, i32::from(v));
             n += 1;
             run = 0;
         }
@@ -130,7 +130,7 @@ pub(crate) fn put_coeffs(
     for (i, &(run, level)) in events.iter().enumerate() {
         let last = i + 1 == n;
         let a = level.unsigned_abs();
-        let sign = (level < 0) as u32;
+        let sign = u32::from(level < 0);
         if let Some((c, l)) = enc.get(last, run, a) {
             w.put(l, c);
             w.put(1, sign);
@@ -159,7 +159,7 @@ pub(crate) fn put_coeffs(
         }
         put_code(w, tables::TCOEF_ESCAPE);
         w.put(2, 0b11);
-        w.put(1, last as u32);
+        w.put(1, u32::from(last));
         w.put(6, run);
         w.put(1, 1);
         w.put(12, (level as u32) & 0xfff);
@@ -188,10 +188,10 @@ pub(crate) fn put_coeffs_short(
         let a = level.unsigned_abs();
         if let Some((c, l)) = enc.get(last, run, a) {
             w.put(l, c);
-            w.put(1, (level < 0) as u32);
+            w.put(1, u32::from(level < 0));
         } else {
             put_code(w, tables::TCOEF_ESCAPE);
-            w.put(1, last as u32);
+            w.put(1, u32::from(last));
             w.put(6, run);
             w.put(8, (level as u32) & 0xff);
         }
@@ -204,14 +204,14 @@ pub(crate) fn put_coeffs_short(
 /// `|level|`, marker, `0000 s`. Levels beyond 2047 are clipped.
 pub(crate) fn put_rvlc_event(w: &mut BitWriter, last: bool, run: u32, level: i32, intra: bool) {
     let a = level.unsigned_abs().min(2047);
-    let sign = (level < 0) as u32;
+    let sign = u32::from(level < 0);
     if let Some((c, l)) = rvlc_enc(intra).get(last, run, a) {
         w.put(l, c);
         w.put(1, sign);
         return;
     }
     w.put(5, 0b00001);
-    w.put(1, last as u32);
+    w.put(1, u32::from(last));
     w.put(6, run);
     w.put(1, 1);
     w.put(11, a);
@@ -313,8 +313,8 @@ mod tests {
         let mut events = Vec::new();
         for &(_, i, p) in crate::tables::RVLC_TCOEF {
             for e in [i, p] {
-                events.push((e.0 == 1, e.1 as u32, e.2 as i32));
-                events.push((e.0 == 1, e.1 as u32, -(e.2 as i32)));
+                events.push((e.0 == 1, u32::from(e.1), i32::from(e.2)));
+                events.push((e.0 == 1, u32::from(e.1), -i32::from(e.2)));
             }
         }
         for last in [false, true] {

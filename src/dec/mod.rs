@@ -101,6 +101,10 @@ struct RefPic {
 /// start marker. DivX-style packed bitstreams — a P-VOP and the B-VOP
 /// before it in one access unit, then a not-coded VOP as a placeholder —
 /// come out as one frame per access unit in display order.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each bool is one fact learned from the stream, independent of the others"
+)]
 pub struct Decoder {
     vo: VisualObject,
     profile_and_level: Option<u8>,
@@ -126,7 +130,7 @@ pub struct Decoder {
     /// A `vop_time_increment` length found by [`Decoder::parse_vop`] to
     /// differ from the VOL's.
     time_bits: Option<u32>,
-    /// The DivX version a user data string named (500 for DivX 5.00).
+    /// The `DivX` version a user data string named (500 for `DivX` 5.00).
     divx_version: Option<u32>,
     /// Interlaced streams whose P-VOPs carry `dct_type` in every coded
     /// macroblock (see `VopDec::dct_type_always`).
@@ -178,6 +182,7 @@ impl Default for Decoder {
 impl Decoder {
     /// A decoder that takes its configuration in-band (the VOL header in
     /// the stream, or a short video header).
+    #[must_use]
     pub fn new() -> Decoder {
         Decoder {
             vo: VisualObject {
@@ -215,6 +220,12 @@ impl Decoder {
     /// A decoder configured from decoder specific info — the visual object
     /// sequence / visual object / VOL headers an MP4 `esds` (or Matroska
     /// `CodecPrivate`, or an AVI's `strf` extra data) carries.
+    ///
+    /// # Errors
+    /// [`Error::Invalid`](crate::Error::Invalid) if a header is damaged or
+    /// there is no VOL header;
+    /// [`Error::Unsupported`](crate::Error::Unsupported) if one asks for a tool
+    /// this crate does not implement.
     pub fn with_config(dsi: &[u8]) -> Result<Decoder> {
         let mut d = Decoder::new();
         d.configure(dsi)?;
@@ -227,6 +238,11 @@ impl Decoder {
     }
 
     /// Applies configuration headers (VOS / VO / VOL) without decoding.
+    ///
+    /// # Errors
+    /// [`Error::Invalid`](crate::Error::Invalid) if a header is damaged;
+    /// [`Error::Unsupported`](crate::Error::Unsupported) if it asks for a tool
+    /// this crate does not implement.
     pub fn configure(&mut self, dsi: &[u8]) -> Result<()> {
         let frames = self.decode(dsi)?;
         self.ready.extend(frames);
@@ -235,17 +251,20 @@ impl Decoder {
 
     /// The active VOL header, once one has been seen (for the short video
     /// header, the one it implies).
+    #[must_use]
     pub fn vol(&self) -> Option<&VolHeader> {
         self.vol.as_ref()
     }
 
     /// What the decoder has counted so far.
+    #[must_use]
     pub fn stats(&self) -> &DecoderStats {
         &self.stats
     }
 
     /// The first error concealed in the most recent damaged VOP, if any:
     /// frames with [`Frame::concealed`] set say which.
+    #[must_use]
     pub fn last_error(&self) -> Option<&Error> {
         self.last_error.as_ref()
     }
@@ -258,6 +277,12 @@ impl Decoder {
     /// from the next call). Damage inside a VOP's macroblocks is concealed
     /// instead: the frame comes back with [`Frame::concealed`] set and
     /// [`Decoder::last_error`] saying what was wrong.
+    ///
+    /// # Errors
+    /// [`Error::Invalid`](crate::Error::Invalid) if a header is damaged or a
+    /// VOP comes before any VOL header;
+    /// [`Error::Unsupported`](crate::Error::Unsupported) if a header asks for a
+    /// tool this crate does not implement.
     pub fn decode(&mut self, data: &[u8]) -> Result<Vec<Frame>> {
         let res = if self.short_header || (self.vol.is_none() && starts_short(data)) {
             self.decode_short(data)
@@ -329,7 +354,7 @@ impl Decoder {
                     self.set_vol(vol)?;
                 }
                 sc::GOV => {
-                    self.gov_base = Some(headers::parse_gov(&mut BitReader::new(body))? as i64);
+                    self.gov_base = Some(i64::from(headers::parse_gov(&mut BitReader::new(body))?));
                 }
                 sc::VOP => self.vop(body)?,
                 _ => {}
@@ -393,13 +418,13 @@ impl Decoder {
     /// previous I/P-VOP (or the GOV time code), B-VOPs from the I/P-VOP
     /// before them in display order.
     fn vop_time(&mut self, h: &VopHeader, res: u32) -> i64 {
-        let res = res as i64;
-        let inc = h.time_increment as i64;
+        let res = i64::from(res);
+        let inc = i64::from(h.time_increment);
         if h.vop_type == VopType::B {
-            (self.prev_ref_sec + h.modulo_time_base as i64) * res + inc
+            (self.prev_ref_sec + i64::from(h.modulo_time_base)) * res + inc
         } else {
             let base = self.gov_base.take().unwrap_or(self.last_ref_sec);
-            let sec = base + h.modulo_time_base as i64;
+            let sec = base + i64::from(h.modulo_time_base);
             self.prev_ref_sec = self.last_ref_sec;
             self.last_ref_sec = sec;
             sec * res + inc
@@ -451,7 +476,8 @@ impl Decoder {
         let index = self.decode_index;
         self.decode_index += 1;
         if !h.coded {
-            return self.not_coded(&h, time, index);
+            self.not_coded(&h, time, index);
+            return Ok(());
         }
         self.decode_vop(&vol, &h, &mut r, time, index, false, !vol.obmc_disable)
     }
@@ -480,15 +506,15 @@ impl Decoder {
 
     /// `vop_coded == 0`: a placeholder after a packed B-VOP (dropped), or
     /// a VOP identical to the reference (repeated).
-    fn not_coded(&mut self, h: &VopHeader, time: i64, index: u64) -> Result<()> {
+    fn not_coded(&mut self, h: &VopHeader, time: i64, index: u64) {
         if self.packed_debt > 0 {
             self.packed_debt -= 1;
             self.stats.dropped_vops += 1;
-            return Ok(());
+            return;
         }
         let Some(f) = &self.future else {
             self.stats.dropped_vops += 1;
-            return Ok(());
+            return;
         };
         if h.vop_type == VopType::B {
             let src = self.past.as_ref().unwrap_or(f);
@@ -497,7 +523,7 @@ impl Decoder {
             fr.vop_type = VopType::B;
             fr.decode_index = index;
             self.ready.push_back(fr);
-            return Ok(());
+            return;
         }
         let mbw = f.pic.mbw;
         let mbh = f.pic.mbh;
@@ -513,7 +539,6 @@ impl Decoder {
             concealed: false,
         };
         self.push_ref(r);
-        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -716,7 +741,7 @@ impl Decoder {
         // Temporal reference: 8 bits at 29.97 Hz, unwrapped.
         let t = match self.sh_time {
             None => 0,
-            Some((last, t)) => t + ((tr + 256 - last) % 256) as i64,
+            Some((last, t)) => t + i64::from((tr + 256 - last) % 256),
         };
         self.sh_time = Some((tr, t));
         let hdr = VopHeader {
@@ -805,7 +830,7 @@ mod tests {
         w.put(1, 1); // marker
         w.put(4, 0); // zero, split screen, document camera, freeze release
         w.put(3, 1); // sub-QCIF
-        w.put(1, p as u32);
+        w.put(1, u32::from(p));
         w.put(4, 0); // no optional modes
         w.put(5, 8); // PQUANT
         w.put(1, 0); // CPM
@@ -873,7 +898,7 @@ mod tests {
                 aus.push(au);
             }
         }
-        assert!(enc.finish().unwrap().is_empty());
+        assert_eq!(enc.finish().unwrap(), [] as [u8; 0]);
         // [I] [P B] [P B] [P B]: give each packed unit its placeholder.
         let mut stream = Vec::new();
         for au in aus {
@@ -998,7 +1023,7 @@ mod tests {
         }
     }
 
-    /// A VOL with four-point GMC (sprite_enable 2, perspective), QCIF, 25
+    /// A VOL with four-point GMC (`sprite_enable` 2, perspective), QCIF, 25
     /// ticks a second, otherwise what this crate's encoder writes.
     fn gmc4_vol() -> Vec<u8> {
         let mut w = BitWriter::new();
