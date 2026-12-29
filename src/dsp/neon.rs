@@ -3,6 +3,10 @@
 //! does. The callers in `super` assert the bounds of every read and write
 //! these functions document.
 
+#[allow(
+    clippy::wildcard_imports,
+    reason = "the intrinsics carry the instruction set's own names; a list would repeat every one the kernels use"
+)]
 use std::arch::aarch64::*;
 
 use super::Interp;
@@ -319,7 +323,7 @@ pub(super) fn qpel(win: &[u8], off: usize, ws: usize, a: Interp, out: &mut [u8],
         }
         return;
     }
-    let rnd = vdupq_n_s16(16 - rounding as i16);
+    let rnd = vdupq_n_s16(16 - i16::from(rounding));
     let tabs = if bw == 16 { &T16 } else { &T8 };
     let mut hq = [0u8; 17 * 16];
     for r in 0..=bh {
@@ -392,7 +396,7 @@ pub(super) fn halfpel(win: &[u8], off: usize, ws: usize, a: Interp, out: &mut [u
             }
         }
         _ => {
-            let bias = vdupq_n_u16(2 - rounding as u16);
+            let bias = vdupq_n_u16(2 - u16::from(rounding));
             let sums = |r: usize| {
                 let (x, y) = (row(r, 0), row(r, 1));
                 (

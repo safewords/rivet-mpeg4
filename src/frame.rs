@@ -30,11 +30,13 @@ pub struct Plane {
 
 impl Plane {
     /// The plane's size in bytes.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.width as usize * self.height as usize
     }
 
     /// Whether the plane has no samples.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -79,6 +81,7 @@ pub struct Frame {
 impl Frame {
     /// The `(width, height)` of the chroma planes of a `width` x `height`
     /// 4:2:0 frame.
+    #[must_use]
     pub fn chroma_size(width: u32, height: u32) -> (u32, u32) {
         (width.div_ceil(2), height.div_ceil(2))
     }
@@ -105,6 +108,7 @@ impl Frame {
     }
 
     /// A black frame (Y 16, Cb and Cr 128, the video range's black).
+    #[must_use]
     pub fn new(width: u32, height: u32) -> Frame {
         let (planes, total) = Self::layout(width, height);
         let mut data = vec![128u8; total];
@@ -124,6 +128,9 @@ impl Frame {
 
     /// A frame from three tightly packed planes, which must have the 4:2:0
     /// sizes of a `width` x `height` picture.
+    ///
+    /// # Errors
+    /// [`Error::Config`](crate::Error::Config) if a plane is not of that size.
     pub fn from_planes(width: u32, height: u32, y: &[u8], cb: &[u8], cr: &[u8]) -> Result<Frame> {
         let mut f = Frame::new(width, height);
         let [py, pcb, pcr] = f.planes;
@@ -145,6 +152,7 @@ impl Frame {
     }
 
     /// The samples of plane `i` (0 Y, 1 Cb, 2 Cr).
+    #[must_use]
     pub fn plane(&self, i: usize) -> &[u8] {
         let p = &self.planes[i];
         &self.data[p.offset..p.offset + p.len()]

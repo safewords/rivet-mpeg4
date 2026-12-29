@@ -33,6 +33,10 @@ impl Mvds {
 
 /// One macroblock of an I- or P-VOP.
 #[derive(Clone)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each bool is a flag of the macroblock's syntax, independent of the others"
+)]
 pub(crate) struct MbSyntax {
     /// The short video header's syntax (H.263 baseline): no `ac_pred_flag`,
     /// `dc` holds 8-bit INTRADC codes, H.263's escape.
@@ -132,7 +136,7 @@ impl MbSyntax {
             return;
         }
         let intra = self.intra();
-        let start = intra as usize;
+        let start = usize::from(intra);
         if self.sh {
             put_coeffs_short(w, &self.blocks[k], self.scans[k], start);
         } else if rvlc {
@@ -145,27 +149,27 @@ impl MbSyntax {
     /// The macroblock in macroblock order (not data partitioned).
     pub fn write(&self, w: &mut BitWriter) {
         if self.p {
-            w.put(1, self.not_coded as u32);
+            w.put(1, u32::from(self.not_coded));
             if self.not_coded {
                 return;
             }
         }
         self.mcbpc(w);
         if self.intra() && !self.sh {
-            w.put(1, self.ac_pred as u32);
+            w.put(1, u32::from(self.ac_pred));
         }
         self.cbpy(w);
         self.dquant(w);
         if self.interlaced {
             // interlaced_information()
             if self.intra() || self.cbp != 0 {
-                w.put(1, self.field_dct as u32);
+                w.put(1, u32::from(self.field_dct));
             }
             if !self.intra() && self.mb_type < 2 {
-                w.put(1, self.field_pred.is_some() as u32);
+                w.put(1, u32::from(self.field_pred.is_some()));
                 if let Some([t, b]) = self.field_pred {
-                    w.put(1, t as u32);
-                    w.put(1, b as u32);
+                    w.put(1, u32::from(t));
+                    w.put(1, u32::from(b));
                 }
             }
         }
@@ -194,7 +198,7 @@ pub(crate) fn write_partitioned(w: &mut BitWriter, mbs: &[MbSyntax], i_vop: bool
             m.dquant(w);
             m.dcs(w);
         } else {
-            w.put(1, m.not_coded as u32);
+            w.put(1, u32::from(m.not_coded));
             if !m.not_coded {
                 m.mcbpc(w);
                 m.mvs(w);
@@ -208,11 +212,11 @@ pub(crate) fn write_partitioned(w: &mut BitWriter, mbs: &[MbSyntax], i_vop: bool
     }
     for m in mbs {
         if i_vop {
-            w.put(1, m.ac_pred as u32);
+            w.put(1, u32::from(m.ac_pred));
             m.cbpy(w);
         } else if !m.not_coded {
             if m.intra() {
-                w.put(1, m.ac_pred as u32);
+                w.put(1, u32::from(m.ac_pred));
             }
             m.cbpy(w);
             m.dquant(w);

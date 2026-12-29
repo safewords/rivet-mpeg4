@@ -144,9 +144,9 @@ pub(crate) fn predict_luma(
                 let n = j * 8 + i;
                 let r = if j < 4 { p[0][n] } else { p[1][n] };
                 let s = if i < 4 { p[2][n] } else { p[3][n] };
-                let v = (q[n] as u32 * H0[n] as u32
-                    + r as u32 * H1[n] as u32
-                    + s as u32 * H2[n] as u32
+                let v = (u32::from(q[n]) * u32::from(H0[n])
+                    + u32::from(r) * u32::from(H1[n])
+                    + u32::from(s) * u32::from(H2[n])
                     + 4)
                     >> 3;
                 out[((k >> 1) * 8 + j) * 16 + (k & 1) * 8 + i] = v as u8;

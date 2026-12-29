@@ -67,7 +67,7 @@ pub(crate) trait Window<'a>: Copy {
 impl<'a> Window<'a> for Src<'a> {
     #[inline]
     fn fetch(self, x: i32, y: i32, ww: usize, wh: usize, out: &mut [u8], os: usize) {
-        fetch(self, x, y, ww, wh, out, os)
+        fetch(self, x, y, ww, wh, out, os);
     }
 
     #[inline]
@@ -253,7 +253,7 @@ pub(crate) fn luma_to_halfpel(v: i32, quarter: bool) -> i32 {
 /// `(a + b + 1) >> 1`.
 pub(crate) fn average(a: &mut [u8], b: &[u8]) {
     for (x, &y) in a.iter_mut().zip(b) {
-        *x = ((*x as u32 + y as u32 + 1) >> 1) as u8;
+        *x = ((u32::from(*x) + u32::from(y) + 1) >> 1) as u8;
     }
 }
 
@@ -277,7 +277,7 @@ mod tests {
             } else {
                 k
             };
-            p[k as usize] as i32
+            i32::from(p[k as usize])
         };
         let i = i as isize;
         let v = 20 * (at(i) + at(i + 1)) - 6 * (at(i - 1) + at(i + 2))
@@ -310,8 +310,8 @@ mod tests {
         let (nw, nh) = (bw + 1, bh + 1);
         let mut full = [0u8; 17 * 17];
         fetch(src, ix, iy, nw, nh, &mut full, nw);
-        let rc = rounding as i32;
-        let avg = |a: u8, b: u8| ((a as i32 + b as i32 + 1 - rc) >> 1) as u8;
+        let rc = i32::from(rounding);
+        let avg = |a: u8, b: u8| ((i32::from(a) + i32::from(b) + 1 - rc) >> 1) as u8;
         // One dimension: the value at fraction `f` (quarters) after sample
         // `i` of the `n + 1` samples `p`.
         let interp = |p: &[u8], n: usize, i: usize, f: usize| -> u8 {
@@ -337,7 +337,7 @@ mod tests {
     fn qpel_matches_the_reference() {
         let mut seed = 12345u32;
         let mut p = vec![0u8; 48 * 48];
-        for v in p.iter_mut() {
+        for v in &mut p {
             seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
             *v = (seed >> 16) as u8;
         }
@@ -389,13 +389,15 @@ mod tests {
         assert_eq!(o[0], p[4 * w + 4]);
         halfpel(src, 4, 4, 1, 0, 8, 8, false, &mut o, 8);
         assert_eq!(
-            o[0] as u32,
-            (p[4 * w + 4] as u32 + p[4 * w + 5] as u32 + 1) >> 1
+            u32::from(o[0]),
+            (u32::from(p[4 * w + 4]) + u32::from(p[4 * w + 5]) + 1) >> 1
         );
         halfpel(src, 4, 4, 1, 1, 8, 8, true, &mut o, 8);
-        let s =
-            p[4 * w + 4] as u32 + p[4 * w + 5] as u32 + p[5 * w + 4] as u32 + p[5 * w + 5] as u32;
-        assert_eq!(o[0] as u32, (s + 1) >> 2);
+        let s = u32::from(p[4 * w + 4])
+            + u32::from(p[4 * w + 5])
+            + u32::from(p[5 * w + 4])
+            + u32::from(p[5 * w + 5]);
+        assert_eq!(u32::from(o[0]), (s + 1) >> 2);
         // Far outside: every sample is the corner.
         halfpel(src, 0, 0, -200, -200, 8, 8, false, &mut o, 8);
         assert!(o.iter().all(|&v| v == p[0]));

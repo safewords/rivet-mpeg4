@@ -96,14 +96,7 @@ pub(crate) fn predict_mb(
 ) {
     let (x, y) = (mbx as i32 * 16, mby as i32 * 16);
     let luma = src.ref_plane(0);
-    if !four {
-        let [mx, my] = mvs[0];
-        if qpel {
-            mc::qpel(luma, x, y, mx, my, 16, 16, rounding, &mut out.y, 16);
-        } else {
-            mc::halfpel(luma, x, y, mx, my, 16, 16, rounding, &mut out.y, 16);
-        }
-    } else {
+    if four {
         for (k, &[mx, my]) in mvs.iter().enumerate() {
             let (bx, by) = ((k & 1) as i32 * 8, (k >> 1) as i32 * 8);
             let o = &mut out.y[(by as usize) * 16 + bx as usize..];
@@ -112,6 +105,13 @@ pub(crate) fn predict_mb(
             } else {
                 mc::halfpel(luma, x + bx, y + by, mx, my, 8, 8, rounding, o, 16);
             }
+        }
+    } else {
+        let [mx, my] = mvs[0];
+        if qpel {
+            mc::qpel(luma, x, y, mx, my, 16, 16, rounding, &mut out.y, 16);
+        } else {
+            mc::halfpel(luma, x, y, mx, my, 16, 16, rounding, &mut out.y, 16);
         }
     }
     let (cx, cy) = if four {
@@ -168,7 +168,7 @@ pub(crate) fn predict_fields(
     out: &mut MbPix,
 ) {
     for f in 0..2 {
-        let parity = refs[f] as usize;
+        let parity = usize::from(refs[f]);
         let [mx, my] = mvs[f];
         let field = mc::Field {
             frame: src.ref_plane(0),
@@ -283,7 +283,7 @@ pub(crate) fn add_block(
     for (r, b) in blk.as_chunks::<8>().0.iter().enumerate() {
         let row = &mut p[o + r * s..o + r * s + 8];
         for (d, &v) in row.iter_mut().zip(b) {
-            *d = (*d as i16 + v.clamp(-512, 512)).clamp(0, 255) as u8;
+            *d = (i16::from(*d) + v.clamp(-512, 512)).clamp(0, 255) as u8;
         }
     }
 }
@@ -338,6 +338,10 @@ fn read_mv(r: &mut BitReader, pred: [i32; 2], fcode: u32) -> Result<[i32; 2]> {
 
 /// A macroblock's syntax, parsed ahead of its texture.
 #[derive(Clone, Copy, Default)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each bool is a flag of the macroblock's syntax, independent of the others"
+)]
 struct MbHdr {
     kind: MbKind,
     mb_type: u8,
@@ -389,6 +393,10 @@ pub(crate) const DC_MARKER: u32 = 0b110_1011_0000_0000_0001;
 pub(crate) const MOTION_MARKER: u32 = 0b1_1111_0000_0000_0001;
 
 /// Decodes the data of one VOP into `cur`.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each bool is one fact about the VOP, independent of the others"
+)]
 pub(crate) struct VopDec<'a> {
     pub vol: &'a VolHeader,
     pub hdr: &'a VopHeader,
@@ -551,7 +559,7 @@ impl VopDec<'_> {
         let len = self.marker_len_at(r).unwrap_or_else(|| self.resync_len());
         r.skip(len)?;
         let total = self.total();
-        let bits = usize::BITS - (total - 1).leading_zeros();
+        let bits = (total - 1).bit_width();
         let mb = r.read(bits.max(1))? as usize;
         let qp = r.read(5)?;
         if qp == 0 {
@@ -656,7 +664,7 @@ impl VopDec<'_> {
 
     /// The `macroblock_number` of the video packet header at the reader.
     fn peek_packet_mb(&self, r: &BitReader) -> Option<usize> {
-        let bits = (usize::BITS - (self.total() - 1).leading_zeros()).max(1);
+        let bits = (self.total() - 1).bit_width().max(1);
         let len = self.marker_len_at(r).unwrap_or_else(|| self.resync_len());
         (r.left() >= len + bits as usize).then(|| r.peek_at(len, bits) as usize)
     }
@@ -916,7 +924,7 @@ impl VopDec<'_> {
             mb += 1;
         }
         // Second partition.
-        for (mb, h) in hdrs.iter_mut() {
+        for (mb, h) in &mut hdrs {
             if i_vop {
                 h.ac_pred = r.read_bit()?;
                 h.cbp |= (vlc::cbpy().decode(r)? as u8) << 2;
@@ -972,7 +980,7 @@ impl VopDec<'_> {
                     continue;
                 }
                 let intra = h.kind == MbKind::Intra;
-                blocks.push((j, k, (intra && h.use_dc_vlc) as usize, intra));
+                blocks.push((j, k, usize::from(intra && h.use_dc_vlc), intra));
             }
         }
         let has_bits = |j: usize| blocks.iter().any(|b| b.0 == j);
@@ -1029,12 +1037,11 @@ impl VopDec<'_> {
                 bend[j] = Some(e - br.pos());
                 while bi > 0 && blocks[bi - 1].0 == j {
                     let (_, k, start, intra) = blocks[bi - 1];
-                    match read_block_back(&mut br, start, intra, bi == 1) {
-                        Ok(c) => bwd[j][k] = c,
-                        Err(_) => {
-                            ok = false;
-                            break 'bwd;
-                        }
+                    if let Ok(c) = read_block_back(&mut br, start, intra, bi == 1) {
+                        bwd[j][k] = c;
+                    } else {
+                        ok = false;
+                        break 'bwd;
                     }
                     bi -= 1;
                 }
@@ -1080,12 +1087,12 @@ impl VopDec<'_> {
                 continue;
             }
             if j >= n - back && j >= front {
-                self.rvlc_backward_mbs += has_bits(j) as u64;
+                self.rvlc_backward_mbs += u64::from(has_bits(j));
             }
             let _ = match (coefs, h.kind) {
                 (Some(c), _) => self.mb_texture(r, mbx, mby, h, Some(c)),
                 (None, MbKind::Inter) => {
-                    self.rvlc_discarded_mbs += has_bits(j) as u64;
+                    self.rvlc_discarded_mbs += u64::from(has_bits(j));
                     let h = MbHdr { cbp: 0, ..*h };
                     self.mb_texture(r, mbx, mby, &h, Some(&zeros))
                 }
@@ -1366,17 +1373,13 @@ impl VopDec<'_> {
             if let Some(p) = pre {
                 unscan(p, scan, &mut blk);
             } else if coded {
-                read_coeffs(
-                    r,
-                    &mut blk,
-                    scan,
-                    if h.use_dc_vlc { 1 } else { 0 },
-                    true,
-                    false,
-                )?;
+                read_coeffs(r, &mut blk, scan, usize::from(h.use_dc_vlc), true, false)?;
             }
-            let dc_level = if h.use_dc_vlc { dc_diff } else { blk[0] as i32 }
-                + round_div(pred.dc, scaler as i32);
+            let dc_level = if h.use_dc_vlc {
+                dc_diff
+            } else {
+                i32::from(blk[0])
+            } + round_div(pred.dc, scaler as i32);
             blk[0] = dc_level.clamp(-2048, 2047) as i16;
             if h.ac_pred
                 && let Some((v, qpn)) = pred.ac
@@ -1384,10 +1387,10 @@ impl VopDec<'_> {
                 for i in 1..8 {
                     let idx = if pred.dir == Dir::Up { i } else { i * 8 };
                     let p = ac_pred_value(v[i - 1], qpn, h.qp);
-                    blk[idx] = (blk[idx] as i32 + p).clamp(-2048, 2047) as i16;
+                    blk[idx] = (i32::from(blk[idx]) + p).clamp(-2048, 2047) as i16;
                 }
             }
-            let dc_f = (blk[0] as i32 * scaler as i32).clamp(-2048, 2047);
+            let dc_f = (i32::from(blk[0]) * scaler as i32).clamp(-2048, 2047);
             self.st.store_intra(mb, k, dc_f, &blk);
             self.quant.intra(&mut blk, h.qp, scaler);
         }
@@ -1423,6 +1426,10 @@ impl VopDec<'_> {
             (BType::Direct, 0)
         } else {
             let has_cbp = !r.read_bit()?;
+            #[allow(
+                clippy::same_functions_in_if_condition,
+                reason = "each call reads the next bit"
+            )]
             let t = if r.read_bit()? {
                 BType::Direct
             } else if r.read_bit()? {
@@ -1553,7 +1560,7 @@ impl VopDec<'_> {
             match t {
                 BType::Forward => predict_mb(fwd, mbx, mby, &[mvf; 4], false, false, qpel, &mut px),
                 BType::Backward => {
-                    predict_mb(bwd, mbx, mby, &[mvb; 4], false, false, qpel, &mut px)
+                    predict_mb(bwd, mbx, mby, &[mvb; 4], false, false, qpel, &mut px);
                 }
                 _ => {
                     predict_mb(fwd, mbx, mby, &[mvf; 4], false, false, qpel, &mut px);
@@ -1618,19 +1625,16 @@ impl VopDec<'_> {
                         }
                         r.set_pos(r.pos() + 8);
                     }
-                    match next {
-                        Some(gn) => {
-                            self.conceal(mb, gn * per_gob);
-                            if self.gob_header(r).is_err() {
-                                self.conceal(gn * per_gob, total);
-                                return;
-                            }
-                            g = gn;
-                        }
-                        None => {
-                            self.conceal(mb, total);
+                    if let Some(gn) = next {
+                        self.conceal(mb, gn * per_gob);
+                        if self.gob_header(r).is_err() {
+                            self.conceal(gn * per_gob, total);
                             return;
                         }
+                        g = gn;
+                    } else {
+                        self.conceal(mb, total);
+                        return;
                     }
                     break;
                 }
@@ -1689,14 +1693,14 @@ pub(crate) fn direct_vectors(
             [0, 0]
         } else {
             let v = col.mv[(2 * mby + (k >> 1)) * 2 * col.mbw + 2 * mbx + (k & 1)];
-            [v[0] as i32, v[1] as i32]
+            [i32::from(v[0]), i32::from(v[1])]
         };
         for j in 0..2 {
             // In i64: the temporal distances of a damaged stream can be
             // anything.
-            let (trb, trd, mj) = (trb as i64, trd as i64, m[j] as i64);
+            let (trb, trd, mj) = (i64::from(trb), i64::from(trd), i64::from(m[j]));
             let scaled = if trd != 0 { trb * mj / trd } else { 0 };
-            let fv = (scaled + mvd[j] as i64).clamp(-(1 << 16), 1 << 16);
+            let fv = (scaled + i64::from(mvd[j])).clamp(-(1 << 16), 1 << 16);
             let bv = if mvd[j] == 0 {
                 if trd != 0 { (trb - trd) * mj / trd } else { 0 }
             } else {
@@ -1828,7 +1832,7 @@ pub(crate) fn field_direct_distances(
     let frames_b = rd(cur) - rd(past);
     let frames_d = rd(future) - rd(past);
     // Position of a field within its frame, in field periods.
-    let pos = |bottom: bool| (bottom != !top_field_first) as i64;
+    let pos = |bottom: bool| i64::from(bottom == top_field_first);
     let mut trb = [0; 2];
     let mut trd = [0; 2];
     for i in 0..2 {
@@ -1853,9 +1857,9 @@ pub(crate) fn field_direct_vectors(
     let mut b = [[0; 2]; 2];
     for i in 0..2 {
         for j in 0..2 {
-            let m = mv[i][j] as i64;
+            let m = i64::from(mv[i][j]);
             let scaled = if trd[i] != 0 { trb[i] * m / trd[i] } else { 0 };
-            let fv = (scaled + mvd[j] as i64).clamp(-(1 << 16), 1 << 16);
+            let fv = (scaled + i64::from(mvd[j])).clamp(-(1 << 16), 1 << 16);
             let bv = if mvd[j] == 0 {
                 if trd[i] != 0 {
                     (trb[i] - trd[i]) * m / trd[i]

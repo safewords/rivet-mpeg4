@@ -46,6 +46,10 @@ pub(crate) fn read_coeffs(
     let mut i = start;
     loop {
         let v = table.decode(r)?;
+        #[allow(
+            clippy::same_functions_in_if_condition,
+            reason = "each call reads the next bit"
+        )]
         let (last, run, level): (bool, u32, i32) = if v != ESCAPE {
             let (last, run, level) = unpack(v);
             let neg = r.read_bit()?;
@@ -53,7 +57,7 @@ pub(crate) fn read_coeffs(
         } else if short_header {
             let last = r.read_bit()?;
             let run = r.read(6)?;
-            let level = r.read(8)? as u8 as i8 as i32;
+            let level = i32::from(r.read(8)? as u8 as i8);
             if level == 0 || level == -128 {
                 return Err(invalid(format!(
                     "escaped level {level} in a short-header block"
@@ -286,7 +290,8 @@ mod tests {
         w.put(1, 0);
         w.put(6, 5);
         w.put(1, 1);
-        w.put(12, (-300i32 as u32) & 0xfff);
+        let level = -300i32;
+        w.put(12, (level as u32) & 0xfff);
         w.put(1, 1);
         put(&mut w, TCOEF_ESCAPE);
         w.put(2, 0b11);
@@ -327,7 +332,8 @@ mod tests {
         put(&mut w, TCOEF_ESCAPE);
         w.put(1, 1);
         w.put(6, 3);
-        w.put(8, (-100i32 as u32) & 0xff);
+        let level = -100i32;
+        w.put(8, (level as u32) & 0xff);
         let b = decode(w, false, true);
         assert_eq!(b[ZIGZAG[3] as usize], -100);
         for bad in [0u32, 0x80] {
@@ -366,7 +372,7 @@ mod tests {
         );
     }
 
-    /// dct_dc_differential (Table B-15 semantics): a leading 0 bit marks a
+    /// `dct_dc_differential` (Table B-15 semantics): a leading 0 bit marks a
     /// negative value, `code - (2^size - 1)`; sizes above 8 end in a marker.
     #[test]
     fn dc_differential() {

@@ -162,7 +162,7 @@ impl<'a> BackReader<'a> {
 
     #[inline]
     fn bit(&self, i: usize) -> u32 {
-        (self.data[i >> 3] >> (7 - (i & 7)) & 1) as u32
+        u32::from(self.data[i >> 3] >> (7 - (i & 7)) & 1)
     }
 
     /// Bit position (exclusive end of what is still unread).
@@ -229,7 +229,7 @@ impl BitWriter {
             return;
         }
         debug_assert!(n <= 32);
-        let v = (v as u64) & ((1u64 << n) - 1);
+        let v = u64::from(v) & ((1u64 << n) - 1);
         self.acc = (self.acc << n) | v;
         self.nbits += n;
         while self.nbits >= 8 {
@@ -277,7 +277,7 @@ impl BitWriter {
             self.out.extend_from_slice(&o.out);
         } else {
             for &b in &o.out {
-                self.put(8, b as u32);
+                self.put(8, u32::from(b));
             }
         }
         if o.nbits > 0 {

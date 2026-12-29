@@ -18,7 +18,7 @@ pub(crate) const BASIS: [[i32; 8]; 8] = [
 
 #[inline(always)]
 fn b(k: usize, n: usize) -> i64 {
-    BASIS[k][n] as i64
+    i64::from(BASIS[k][n])
 }
 
 /// One 8-point inverse transform: `out[n] = sum_k BASIS[k][n] * x[k]`, at
@@ -57,11 +57,11 @@ pub(crate) fn idct(block: &mut [i16; 64]) {
         let row = &block[r * 8..r * 8 + 8];
         if row[1..].iter().all(|&c| c == 0) {
             // DC only: every output of the row is BASIS[0][n] * dc.
-            let v = (b(0, 0) * row[0] as i64 + 128) >> 8;
+            let v = (b(0, 0) * i64::from(row[0]) + 128) >> 8;
             tmp[r * 8..r * 8 + 8].fill(v);
             continue;
         }
-        let x = std::array::from_fn(|k| row[k] as i64);
+        let x = std::array::from_fn(|k| i64::from(row[k]));
         let y = idct8(x);
         for n in 0..8 {
             tmp[r * 8 + n] = (y[n] + 128) >> 8;
@@ -72,7 +72,7 @@ pub(crate) fn idct(block: &mut [i16; 64]) {
         let y = idct8(x);
         for n in 0..8 {
             let v = (y[n] + (1 << 23)) >> 24;
-            block[n * 8 + c] = v.clamp(i16::MIN as i64, i16::MAX as i64) as i16;
+            block[n * 8 + c] = v.clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16;
         }
     }
 }
@@ -82,7 +82,7 @@ pub(crate) fn idct(block: &mut [i16; 64]) {
 pub(crate) fn fdct(block: &mut [i16; 64]) {
     let mut tmp = [0i64; 64];
     for r in 0..8 {
-        let x = std::array::from_fn(|n| block[r * 8 + n] as i64);
+        let x = std::array::from_fn(|n| i64::from(block[r * 8 + n]));
         let y = fdct8(x);
         for k in 0..8 {
             tmp[r * 8 + k] = (y[k] + 128) >> 8;
@@ -118,7 +118,7 @@ pub(crate) const fn mirror(s: isize, n: isize) -> isize {
 fn filter8(p: impl Fn(usize) -> u8, n: usize, rc: i32, out: &mut [u8]) {
     let mut e = [0i32; 17 + 6];
     for (k, v) in e[..n + 7].iter_mut().enumerate() {
-        *v = p(mirror(k as isize - 3, n as isize) as usize) as i32;
+        *v = i32::from(p(mirror(k as isize - 3, n as isize) as usize));
     }
     for i in 0..n {
         let e = &e[i..i + 8];
@@ -139,25 +139,24 @@ pub(crate) fn qpel_block(win: &[u8], off: usize, ws: usize, a: Interp, out: &mut
         }
         return;
     }
-    let rc = a.rounding as i32;
-    let avg = |a: u8, b: u8| ((a as u32 + b as u32 + 1 - rc as u32) >> 1) as u8;
+    let rc = i32::from(a.rounding);
+    let avg = |a: u8, b: u8| ((u32::from(a) + u32::from(b) + 1 - rc as u32) >> 1) as u8;
     // Pass 1: every window row at the horizontal position, `bw` wide.
     let mut hq = [0u8; 17 * 16];
     let mut half = [0u8; 16];
     for r in 0..nh {
-        let row = &full[r * ws..r * ws + bw + 1];
+        let row = &full[(r * ws)..=(r * ws + bw)];
         let o = &mut hq[r * bw..r * bw + bw];
-        match fx {
-            0 => o.copy_from_slice(&row[..bw]),
-            _ => {
-                filter8(|i| row[i], bw, rc, &mut half);
-                for c in 0..bw {
-                    o[c] = match fx {
-                        1 => avg(row[c], half[c]),
-                        2 => half[c],
-                        _ => avg(half[c], row[c + 1]),
-                    };
-                }
+        if fx == 0 {
+            o.copy_from_slice(&row[..bw]);
+        } else {
+            filter8(|i| row[i], bw, rc, &mut half);
+            for c in 0..bw {
+                o[c] = match fx {
+                    1 => avg(row[c], half[c]),
+                    2 => half[c],
+                    _ => avg(half[c], row[c + 1]),
+                };
             }
         }
     }
@@ -188,7 +187,7 @@ pub(crate) fn halfpel_block(
     os: usize,
 ) {
     let Interp { bw, bh, fx, fy, .. } = a;
-    let rc = a.rounding as u32;
+    let rc = u32::from(a.rounding);
     for r in 0..bh {
         let o = &mut out[r * os..r * os + bw];
         let p = &win[off + r * ws..];
@@ -197,17 +196,20 @@ pub(crate) fn halfpel_block(
             (0, 0) => o.copy_from_slice(&p[..bw]),
             (1, 0) => {
                 for c in 0..bw {
-                    o[c] = ((p[c] as u32 + p[c + 1] as u32 + 1 - rc) >> 1) as u8;
+                    o[c] = ((u32::from(p[c]) + u32::from(p[c + 1]) + 1 - rc) >> 1) as u8;
                 }
             }
             (0, _) => {
                 for c in 0..bw {
-                    o[c] = ((p[c] as u32 + q[c] as u32 + 1 - rc) >> 1) as u8;
+                    o[c] = ((u32::from(p[c]) + u32::from(q[c]) + 1 - rc) >> 1) as u8;
                 }
             }
             _ => {
                 for c in 0..bw {
-                    let s = p[c] as u32 + p[c + 1] as u32 + q[c] as u32 + q[c + 1] as u32;
+                    let s = u32::from(p[c])
+                        + u32::from(p[c + 1])
+                        + u32::from(q[c])
+                        + u32::from(q[c + 1]);
                     o[c] = ((s + 2 - rc) >> 2) as u8;
                 }
             }
@@ -234,7 +236,7 @@ pub(crate) fn sad(
         sum += x
             .iter()
             .zip(y)
-            .map(|(&p, &q)| p.abs_diff(q) as u32)
+            .map(|(&p, &q)| u32::from(p.abs_diff(q)))
             .sum::<u32>();
     }
     sum

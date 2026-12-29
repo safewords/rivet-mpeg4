@@ -140,6 +140,7 @@ impl Isa {
 
 /// The name of the kernel level in use (`scalar`, `sse4.1`, `avx2` or
 /// `neon`).
+#[must_use]
 pub fn kernel_level() -> &'static str {
     Isa::best().name()
 }
@@ -147,15 +148,15 @@ pub fn kernel_level() -> &'static str {
 /// Inverse DCT of a raster-order block, in place (see `crate::idct`).
 #[inline]
 pub(crate) fn idct(b: &mut [i16; 64]) {
-    idct_with(Isa::best(), b)
+    idct_with(Isa::best(), b);
 }
 
 pub(crate) fn idct_with(isa: Isa, b: &mut [i16; 64]) {
     // A block with only a DC coefficient (common) transforms to a constant:
     // the scalar transform's two passes over it, exactly.
     if b[1..].iter().fold(0, |a, &c| a | c) == 0 {
-        let row = (scalar::BASIS[0][0] * b[0] as i32 + 128) >> 8;
-        let v = (scalar::BASIS[0][0] as i64 * row as i64 + (1 << 23)) >> 24;
+        let row = (scalar::BASIS[0][0] * i32::from(b[0]) + 128) >> 8;
+        let v = (i64::from(scalar::BASIS[0][0]) * i64::from(row) + (1 << 23)) >> 24;
         b.fill(v as i16);
         return;
     }
@@ -176,7 +177,7 @@ pub(crate) fn idct_with(isa: Isa, b: &mut [i16; 64]) {
 /// Forward DCT of a raster-order block, in place (see `crate::idct`).
 #[inline]
 pub(crate) fn fdct(b: &mut [i16; 64]) {
-    fdct_with(Isa::best(), b)
+    fdct_with(Isa::best(), b);
 }
 
 pub(crate) fn fdct_with(isa: Isa, b: &mut [i16; 64]) {
@@ -381,8 +382,8 @@ fn gmc_lanes(
         && plane.len() < i32::MAX as usize
         && x0 >= 0
         && y0 >= 0
-        && x1 < w as i64 - 1
-        && y1 < h as i64 - 1
+        && x1 < i64::from(w) - 1
+        && y1 < i64::from(h) - 1
         && (y1 as usize + 1) * stride + x1 as usize + 4 <= plane.len())
     .then_some((fl, gl))
 }

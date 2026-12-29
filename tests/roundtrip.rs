@@ -183,10 +183,10 @@ fn bit_rate_control() {
         let n = 50;
         let r = run(cfg, n);
         check(&r, 22.0, &format!("{kbps} kb/s"));
-        let got = r.bytes as f64 * 8.0 * 25.0 / n as f64 / 1000.0;
+        let got = r.bytes as f64 * 8.0 * 25.0 / f64::from(n) / 1000.0;
         println!("{kbps} kb/s target: {got:.0} kb/s");
         assert!(
-            got > kbps as f64 * 0.6 && got < kbps as f64 * 1.5,
+            got > f64::from(kbps) * 0.6 && got < f64::from(kbps) * 1.5,
             "{kbps} kb/s target, {got:.0} kb/s"
         );
     }
@@ -436,7 +436,7 @@ fn short_video_header() {
                 .all(|p| p[1].timestamp - p[0].timestamp == 1001)
         );
         let enc = Encoder::new(cfg).unwrap();
-        assert!(enc.config().is_empty());
+        assert_eq!(enc.config(), []);
     }
     // Other sizes and the Advanced Simple tools are refused.
     let mut cfg = EncoderConfig::new(160, 120, 30);

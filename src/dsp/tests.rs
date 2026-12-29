@@ -93,7 +93,7 @@ fn blocks(rng: &mut Rng, lo: i32, hi: i32) -> Vec<[i16; 64]> {
     }
     for _ in 0..200 {
         let mut b = [0i16; 64];
-        for c in b.iter_mut() {
+        for c in &mut b {
             *c = rng.range(-32768, 32767) as i16;
         }
         v.push(b);
@@ -128,7 +128,7 @@ fn fdct_matches_scalar() {
         } else {
             (-255, 255)
         };
-        for c in b.iter_mut() {
+        for c in &mut b {
             *c = rng.range(l, h) as i16;
         }
         input.push(b);
@@ -316,7 +316,7 @@ fn sad_matches_scalar() {
 /// replaced): `cargo test --release --lib kernel_speed -- --ignored
 /// --nocapture`. Nanoseconds per call, the fastest of seven runs.
 #[test]
-#[ignore]
+#[ignore = "a benchmark: prints timings, checks nothing"]
 fn kernel_speed() {
     use std::hint::black_box;
     use std::time::Instant;
@@ -328,7 +328,7 @@ fn kernel_speed() {
             for _ in 0..n {
                 f();
             }
-            best = best.min(t.elapsed().as_nanos() as f64 / n as f64);
+            best = best.min(t.elapsed().as_nanos() as f64 / f64::from(n));
         }
         best
     }
@@ -338,7 +338,7 @@ fn kernel_speed() {
         *c = rng.range(-300, 300) as i16;
     }
     let mut samples = [0i16; 64];
-    for c in samples.iter_mut() {
+    for c in &mut samples {
         *c = rng.range(-255, 255) as i16;
     }
     let win = window(&mut rng, 0);
@@ -483,14 +483,14 @@ fn gmc_blocks_match_scalar() {
         let rounding = trial % 3 == 0;
         let shift = rng.range(0, 28) as u32;
         let coord = |rng: &mut Rng, size: i32| {
-            let span = size as i64 * s;
+            let span = i64::from(size) * s;
             let low = |rng: &mut Rng| (rng.next() as i64) & ((1i64 << shift) - 1);
-            let pos = rng.range(-(span as i32) / 8, span as i32 + span as i32 / 8) as i64;
+            let pos = i64::from(rng.range(-(span as i32) / 8, span as i32 + span as i32 / 8));
             let step = |rng: &mut Rng| match rng.next() % 5 {
-                0 => (rng.range(-2 * s as i32, 2 * s as i32) as i64) << shift,
-                1 => ((rng.range(-2 * s as i32, 2 * s as i32) as i64) << shift) + low(rng),
-                2 => rng.range(-8, 8) as i64,
-                3 => (rng.next() as i32) as i64 * 4096,
+                0 => i64::from(rng.range(-2 * s as i32, 2 * s as i32)) << shift,
+                1 => (i64::from(rng.range(-2 * s as i32, 2 * s as i32)) << shift) + low(rng),
+                2 => i64::from(rng.range(-8, 8)),
+                3 => i64::from(rng.next() as i32) * 4096,
                 _ => 0,
             };
             WarpBlock {
@@ -498,7 +498,7 @@ fn gmc_blocks_match_scalar() {
                 si: step(rng),
                 sj: step(rng),
                 shift,
-                base: rng.range(-200, 200) as i64,
+                base: i64::from(rng.range(-200, 200)),
             }
         };
         let (f, g) = (coord(&mut rng, w), coord(&mut rng, h));
@@ -512,17 +512,20 @@ fn gmc_blocks_match_scalar() {
                     break 'all;
                 };
                 let (x, y) = (fp >> rho, gp >> rho);
-                if x < 0 || y < 0 || x >= w as i64 - 1 || y >= h as i64 - 1 {
+                if x < 0 || y < 0 || x >= i64::from(w) - 1 || y >= i64::from(h) - 1 {
                     inside = false;
                     break 'all;
                 }
                 let (ri, rj) = (fp & (s - 1), gp & (s - 1));
                 let i = y as usize * stride + x as usize;
-                let (a, b) = (plane[i] as i64, plane[i + 1] as i64);
-                let (cc, d) = (plane[i + stride] as i64, plane[i + stride + 1] as i64);
+                let (a, b) = (i64::from(plane[i]), i64::from(plane[i + 1]));
+                let (cc, d) = (
+                    i64::from(plane[i + stride]),
+                    i64::from(plane[i + stride + 1]),
+                );
                 let top = (s - ri) * a + ri * b;
                 let bot = (s - ri) * cc + ri * d;
-                want[r * cols + c] = (((s - rj) * top + rj * bot + s * s / 2 - rounding as i64)
+                want[r * cols + c] = (((s - rj) * top + rj * bot + s * s / 2 - i64::from(rounding))
                     >> (2 * rho))
                     .clamp(0, 255) as u8;
             }

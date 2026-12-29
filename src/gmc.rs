@@ -113,18 +113,18 @@ fn div_up(n: i64, d: i64) -> i64 {
 }
 
 impl Gmc {
-    /// The warp of an S-VOP. `divx500`: the trajectory comes from DivX
+    /// The warp of an S-VOP. `divx500`: the trajectory comes from `DivX`
     /// 5.00, which codes it in `1 / s` samples rather than half samples.
     pub fn new(vol: &VolHeader, warping: &[(i32, i32)], divx500: bool) -> Gmc {
         let s = 2i64 << vol.sprite_warping_accuracy;
         let r = 16 / s;
-        let (w, h) = (vol.width as i64, vol.height as i64);
+        let (w, h) = (i64::from(vol.width), i64::from(vol.height));
         let wp = (w as u64).next_power_of_two() as i64;
         let hp = (h as u64).next_power_of_two() as i64;
         let d = |k: usize| {
             warping
                 .get(k)
-                .map_or((0, 0), |&(u, v)| (u as i64, v as i64))
+                .map_or((0, 0), |&(u, v)| (i64::from(u), i64::from(v)))
         };
         let (du0, dv0) = d(0);
         let (du1, dv1) = d(1);
@@ -143,9 +143,19 @@ impl Gmc {
         let i3p = s * w + k * (du3 + du2 + du1 + du0);
         let j3p = s * h + k * (dv3 + dv2 + dv1 + dv0);
         let persp = (warping.len() >= 4).then(|| {
-            let (i0, j0, i1, j1) = (i0p as i128, j0p as i128, i1p as i128, j1p as i128);
-            let (i2, j2, i3, j3) = (i2p as i128, j2p as i128, i3p as i128, j3p as i128);
-            let (w, h) = (w as i128, h as i128);
+            let (i0, j0, i1, j1) = (
+                i128::from(i0p),
+                i128::from(j0p),
+                i128::from(i1p),
+                i128::from(j1p),
+            );
+            let (i2, j2, i3, j3) = (
+                i128::from(i2p),
+                i128::from(j2p),
+                i128::from(i3p),
+                i128::from(j3p),
+            );
+            let (w, h) = (i128::from(w), i128::from(h));
             let g = ((i0 - i1 - i2 + i3) * (j2 - j3) - (i2 - i3) * (j0 - j1 - j2 + j3)) * h;
             let hh = ((i1 - i3) * (j0 - j1 - j2 + j3) - (i0 - i1 - i2 + i3) * (j1 - j3)) * w;
             let dd = (i1 - i3) * (j2 - j3) - (i2 - i3) * (j1 - j3);
@@ -262,7 +272,7 @@ impl Gmc {
     fn luma(&self, i: i64, j: i64) -> (i64, i64) {
         let (s, r) = (self.s, self.r);
         if let Some(p) = &self.persp {
-            let (ii, jj) = (i as i128, j as i128);
+            let (ii, jj) = (i128::from(i), i128::from(j));
             let den = p.g * ii + p.h * jj + p.dwh;
             if den == 0 {
                 // Disallowed by 7.8.5; a damaged trajectory gets no warp.
@@ -304,13 +314,13 @@ impl Gmc {
     fn chroma(&self, ic: i64, jc: i64) -> (i64, i64) {
         let (s, r) = (self.s, self.r);
         if let Some(p) = &self.persp {
-            let (x, y) = ((4 * ic + 1) as i128, (4 * jc + 1) as i128);
+            let (x, y) = (i128::from(4 * ic + 1), i128::from(4 * jc + 1));
             let gh = p.g * x + p.h * y;
             let den = 4 * gh + 8 * p.dwh;
             if den == 0 {
                 return (s * ic, s * jc);
             }
-            let t = (gh + 2 * p.dwh) * s as i128;
+            let t = (gh + 2 * p.dwh) * i128::from(s);
             return (
                 clamp_i64(div_round_up(2 * p.a * x + 2 * p.b * y + 4 * p.c - t, den)),
                 clamp_i64(div_round_up(2 * p.d * x + 2 * p.e * y + 4 * p.f - t, den)),
@@ -354,14 +364,14 @@ impl Gmc {
         let (x, y) = (f >> self.rho, g >> self.rho);
         let (ri, rj) = (f & (self.s - 1), g & (self.s - 1));
         let at = |xx: i64, yy: i64| -> i64 {
-            let cx = xx.clamp(0, w as i64 - 1) as usize;
-            let cy = yy.clamp(0, h as i64 - 1) as usize;
-            p[cy * stride + cx] as i64
+            let cx = xx.clamp(0, i64::from(w) - 1) as usize;
+            let cy = yy.clamp(0, i64::from(h) - 1) as usize;
+            i64::from(p[cy * stride + cx])
         };
         let s = self.s;
         let top = (s - ri) * at(x, y) + ri * at(x + 1, y);
         let bot = (s - ri) * at(x, y + 1) + ri * at(x + 1, y + 1);
-        let v = ((s - rj) * top + rj * bot + s * s / 2 - rounding as i64) >> (2 * self.rho);
+        let v = ((s - rj) * top + rj * bot + s * s / 2 - i64::from(rounding)) >> (2 * self.rho);
         v.clamp(0, 255) as u8
     }
 
@@ -380,7 +390,7 @@ impl Gmc {
         let [wf, wg] = warp;
         let (mut nf, mut ng) = (wf.start(i0, j), wg.start(i0, j));
         let s = self.s;
-        let round = s * s / 2 - rounding as i64;
+        let round = s * s / 2 - i64::from(rounding);
         let sh = 2 * self.rho;
         // A translation (no more than one point): one fraction for the
         // whole row, whose samples are consecutive — a fixed-weight
@@ -389,22 +399,22 @@ impl Gmc {
             let (f, g) = (wf.at(nf), wg.at(ng));
             let (x, y) = (f >> self.rho, g >> self.rho);
             let n = out.len() as i64;
-            if x >= 0 && y >= 0 && x + n < w as i64 && y < h as i64 - 1 {
+            if x >= 0 && y >= 0 && x + n < i64::from(w) && y < i64::from(h) - 1 {
                 let (ri, rj) = ((f & (s - 1)) as u32, (g & (s - 1)) as u32);
                 let s = s as u32;
                 let i = y as usize * stride + x as usize;
                 let (a, b) = (
-                    &p[i..i + out.len() + 1],
-                    &p[i + stride..i + stride + out.len() + 1],
+                    &p[i..=(i + out.len())],
+                    &p[(i + stride)..=(i + stride + out.len())],
                 );
                 let (wa, wb) = ((s - ri) * (s - rj), ri * (s - rj));
                 let (wc, wd) = ((s - ri) * rj, ri * rj);
                 let round = round as u32;
                 for (c, o) in out.iter_mut().enumerate() {
-                    let v = wa * a[c] as u32
-                        + wb * a[c + 1] as u32
-                        + wc * b[c] as u32
-                        + wd * b[c + 1] as u32;
+                    let v = wa * u32::from(a[c])
+                        + wb * u32::from(a[c + 1])
+                        + wc * u32::from(b[c])
+                        + wd * u32::from(b[c + 1]);
                     *o = ((v + round) >> sh) as u8;
                 }
                 return;
@@ -415,11 +425,11 @@ impl Gmc {
             nf += wf.ai;
             ng += wg.ai;
             let (x, y) = (f >> self.rho, g >> self.rho);
-            if x >= 0 && y >= 0 && x < w as i64 - 1 && y < h as i64 - 1 {
+            if x >= 0 && y >= 0 && x < i64::from(w) - 1 && y < i64::from(h) - 1 {
                 let (ri, rj) = (f & (s - 1), g & (s - 1));
                 let i = y as usize * stride + x as usize;
-                let (a, b) = (p[i] as i64, p[i + 1] as i64);
-                let (c, d) = (p[i + stride] as i64, p[i + stride + 1] as i64);
+                let (a, b) = (i64::from(p[i]), i64::from(p[i + 1]));
+                let (c, d) = (i64::from(p[i + stride]), i64::from(p[i + stride + 1]));
                 let top = (s - ri) * a + ri * b;
                 let bot = (s - ri) * c + ri * d;
                 *o = (((s - rj) * top + rj * bot + round) >> sh).clamp(0, 255) as u8;
@@ -489,7 +499,7 @@ impl Gmc {
             }
             return;
         }
-        self.predict_mb_points(src, mbx, mby, rounding, out)
+        self.predict_mb_points(src, mbx, mby, rounding, out);
     }
 
     /// [`Gmc::predict_mb`] evaluating the warp at every sample (the
@@ -521,7 +531,7 @@ impl Gmc {
 
     /// The vector a GMC macroblock stands for in vector prediction: the
     /// average displacement of its 256 luminance samples, in half (or,
-    /// with quarter_sample, quarter) samples, rounded to the nearest.
+    /// with `quarter_sample`, quarter) samples, rounded to the nearest.
     pub fn mb_vector(&self, mbx: usize, mby: usize) -> [i32; 2] {
         let (mut sx, mut sy) = (0i64, 0i64);
         for r in 0..16 {
@@ -798,7 +808,7 @@ mod tests {
     /// Prediction speed, the running-sum warp against the per-sample one:
     /// `cargo test --release --lib gmc_speed -- --ignored --nocapture`.
     #[test]
-    #[ignore]
+    #[ignore = "a benchmark: prints timings, checks nothing"]
     fn gmc_speed() {
         let (w, h) = (1280u32, 720u32);
         let mut pic = Pic::new(w, h);

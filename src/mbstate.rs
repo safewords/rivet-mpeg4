@@ -155,10 +155,10 @@ impl MbState {
                 }
                 i
             };
-            Some((self.pred[i][b], self.qp[i] as u32))
+            Some((self.pred[i][b], u32::from(self.qp[i])))
         };
         let [a, b, c] = NEIGH[k].map(get);
-        let dc = |p: &Option<(BlockPred, u32)>| p.map_or(1024, |p| p.0.dc as i32);
+        let dc = |p: &Option<(BlockPred, u32)>| p.map_or(1024, |p| i32::from(p.0.dc));
         let (fa, fb, fc) = (dc(&a), dc(&b), dc(&c));
         if (fa - fb).abs() < (fb - fc).abs() {
             IntraPred {
@@ -208,7 +208,7 @@ impl MbState {
                     && self.available(mx, my, slice).is_some());
             if ok && cy >= 0 {
                 let m = self.mv[cy as usize * 2 * self.mbw + cx as usize];
-                v[j] = [m[0] as i32, m[1] as i32];
+                v[j] = [i32::from(m[0]), i32::from(m[1])];
                 valid[j] = true;
             }
         }
@@ -244,7 +244,7 @@ impl MbState {
     #[inline]
     pub fn get_mv(&self, mbx: usize, mby: usize, k: usize) -> [i32; 2] {
         let m = self.mv[(2 * mby + (k >> 1)) * 2 * self.mbw + 2 * mbx + (k & 1)];
-        [m[0] as i32, m[1] as i32]
+        [i32::from(m[0]), i32::from(m[1])]
     }
 }
 
@@ -253,9 +253,9 @@ impl MbState {
 #[inline]
 pub(crate) fn ac_pred_value(v: i16, qp_n: u32, qp: u32) -> i32 {
     if qp_n == qp {
-        v as i32
+        i32::from(v)
     } else {
-        round_div(v as i32 * qp_n as i32, qp as i32)
+        round_div(i32::from(v) * qp_n as i32, qp as i32)
     }
 }
 

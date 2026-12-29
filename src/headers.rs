@@ -34,6 +34,10 @@ pub enum SpriteMode {
 /// `define_vop_complexity_estimation_header()`: which statistics each VOP
 /// header carries. The decoder only needs to skip them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each bool says whether one statistic is present"
+)]
 pub(crate) struct Complexity {
     pub method: u32,
     pub opaque: bool,
@@ -213,6 +217,10 @@ impl ColourDescription {
 /// configuration ("decoder specific info" in an MP4 `esds`, or in-band).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each bool is a flag the header codes, independent of the others"
+)]
 pub struct VolHeader {
     /// `profile_and_level_indication` of the visual object sequence header,
     /// when one was seen.
@@ -274,11 +282,13 @@ pub struct VolHeader {
 
 impl VolHeader {
     /// Macroblocks across.
+    #[must_use]
     pub fn mb_width(&self) -> usize {
         self.width.div_ceil(16) as usize
     }
 
     /// Macroblocks down.
+    #[must_use]
     pub fn mb_height(&self) -> usize {
         self.height.div_ceil(16) as usize
     }
@@ -307,7 +317,7 @@ impl VolHeader {
 /// Bits needed for `vop_time_increment` at a resolution (at least one).
 pub(crate) fn time_increment_bits(resolution: u32) -> u32 {
     let mut bits = 1;
-    while (1u64 << bits) < resolution as u64 {
+    while (1u64 << bits) < u64::from(resolution) {
         bits += 1;
     }
     bits
@@ -515,7 +525,7 @@ pub(crate) fn parse_vol(r: &mut BitReader, vo: VisualObject, pl: Option<u8>) -> 
             inter_matrix = read_matrix(r)?;
         }
     }
-    let quarter_sample = if verid != 1 { r.read_bit()? } else { false };
+    let quarter_sample = if verid == 1 { false } else { r.read_bit()? };
     let complexity = if r.read_bit()? {
         None
     } else {
@@ -523,11 +533,7 @@ pub(crate) fn parse_vol(r: &mut BitReader, vo: VisualObject, pl: Option<u8>) -> 
     };
     let resync_marker_disable = r.read_bit()?;
     let data_partitioned = r.read_bit()?;
-    let reversible_vlc = if data_partitioned {
-        r.read_bit()?
-    } else {
-        false
-    };
+    let reversible_vlc = data_partitioned && r.read_bit()?;
     let mut newpred = false;
     let mut reduced_resolution = false;
     // Some early encoders (OpenDivX) declare verid 2 but write the verid 1
@@ -604,6 +610,10 @@ pub(crate) fn parse_gov(r: &mut BitReader) -> Result<u32> {
 
 /// The fields of a VOP header the decoding process uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each bool is a flag of the VOP header, independent of the others"
+)]
 pub(crate) struct VopHeader {
     pub vop_type: VopType,
     pub modulo_time_base: u32,
@@ -616,7 +626,7 @@ pub(crate) struct VopHeader {
     pub fcode_backward: u32,
     /// Sprite / GMC warping vectors `(du, dv)` per point.
     pub warping: Vec<(i32, i32)>,
-    /// The trajectory had DivX 5.00's layout (one marker per point).
+    /// The trajectory had `DivX` 5.00's layout (one marker per point).
     pub warping_divx500: bool,
     /// Interlaced: `top_field_first`.
     pub top_field_first: bool,
@@ -652,7 +662,7 @@ fn warping_mv_code(r: &mut BitReader) -> Result<i32> {
 /// `sprite_trajectory()`: per warping point, `du` and `dv` as
 /// `warping_mv_code()`s, each followed by a marker bit.
 ///
-/// DivX 5.00 (build 413) writes one marker per point, after `dv`: when
+/// `DivX` 5.00 (build 413) writes one marker per point, after `dv`: when
 /// the standard layout meets a zero where a marker belongs, the trajectory
 /// is read again that way, and the second value returned is true.
 pub(crate) fn parse_sprite_trajectory(
@@ -781,6 +791,10 @@ pub(crate) fn put_start_code(w: &mut BitWriter, code: u8) {
 }
 
 /// The configuration the encoder writes into its VOL.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each bool turns one coding tool on or off"
+)]
 pub(crate) struct VolParams {
     pub profile_and_level: u8,
     /// Advanced Simple (B-VOPs) rather than Simple.
@@ -808,7 +822,7 @@ fn write_matrix(w: &mut BitWriter, m: &[u8; 64]) {
     // Values up to and including the last one before the repeating tail.
     let n = z.iter().rposition(|&v| v != tail).map_or(1, |i| i + 2);
     for &v in &z[..n] {
-        w.put(8, v as u32);
+        w.put(8, u32::from(v));
     }
     if n < 64 {
         w.put(8, 0);
@@ -820,7 +834,7 @@ fn write_matrix(w: &mut BitWriter, m: &[u8; 64]) {
 pub(crate) fn write_config(p: &VolParams) -> Vec<u8> {
     let mut w = BitWriter::new();
     put_start_code(&mut w, sc::VOS);
-    w.put(8, p.profile_and_level as u32);
+    w.put(8, u32::from(p.profile_and_level));
     put_start_code(&mut w, sc::VISUAL_OBJECT);
     w.put(1, 0); // is_visual_object_identifier
     w.put(4, 1); // visual_object_type: video
@@ -828,15 +842,15 @@ pub(crate) fn write_config(p: &VolParams) -> Vec<u8> {
         None => w.put(1, 0),
         Some(v) => {
             w.put(1, 1);
-            w.put(3, v.video_format as u32);
-            w.put(1, v.full_range as u32);
+            w.put(3, u32::from(v.video_format));
+            w.put(1, u32::from(v.full_range));
             match v.colour {
                 None => w.put(1, 0),
                 Some(c) => {
                     w.put(1, 1);
-                    w.put(8, c.colour_primaries as u32);
-                    w.put(8, c.transfer_characteristics as u32);
-                    w.put(8, c.matrix_coefficients as u32);
+                    w.put(8, u32::from(c.colour_primaries));
+                    w.put(8, u32::from(c.transfer_characteristics));
+                    w.put(8, u32::from(c.matrix_coefficients));
                 }
             }
         }
@@ -860,7 +874,7 @@ pub(crate) fn write_config(p: &VolParams) -> Vec<u8> {
     w.put(4, 1); // aspect_ratio_info: square samples
     w.put(1, 1); // vol_control_parameters
     w.put(2, 1); // chroma_format 4:2:0
-    w.put(1, !p.advanced_simple as u32); // low_delay: no B-VOPs
+    w.put(1, u32::from(!p.advanced_simple)); // low_delay: no B-VOPs
     w.put(1, 0); // vbv_parameters
     w.put(2, 0); // video_object_layer_shape: rectangular
     w.put(1, 1);
@@ -879,8 +893,8 @@ pub(crate) fn write_config(p: &VolParams) -> Vec<u8> {
     w.put(1, 1);
     w.put(13, p.height);
     w.put(1, 1);
-    w.put(1, p.interlaced as u32);
-    w.put(1, !p.obmc as u32); // obmc_disable
+    w.put(1, u32::from(p.interlaced));
+    w.put(1, u32::from(!p.obmc)); // obmc_disable
     w.put(if verid2 { 2 } else { 1 }, 0); // sprite_enable
     w.put(1, 0); // not_8_bit
     match &p.mpeg_quant {
@@ -901,13 +915,13 @@ pub(crate) fn write_config(p: &VolParams) -> Vec<u8> {
         }
     }
     if verid2 {
-        w.put(1, p.quarter_sample as u32);
+        w.put(1, u32::from(p.quarter_sample));
     }
     w.put(1, 1); // complexity_estimation_disable
-    w.put(1, !p.resync_markers as u32); // resync_marker_disable
-    w.put(1, p.data_partitioned as u32);
+    w.put(1, u32::from(!p.resync_markers)); // resync_marker_disable
+    w.put(1, u32::from(p.data_partitioned));
     if p.data_partitioned {
-        w.put(1, p.reversible_vlc as u32);
+        w.put(1, u32::from(p.reversible_vlc));
     }
     if verid2 {
         w.put(1, 0); // newpred_enable
@@ -948,7 +962,7 @@ pub(crate) fn write_short_header(
     w.put(1, 0); // zero_bit
     w.put(3, 0); // split screen, document camera, full picture freeze release
     w.put(3, format);
-    w.put(1, p as u32);
+    w.put(1, u32::from(p));
     // four_reserved_zero_bits — in H.263, the UMV, SAC, AP and PB flags.
     w.put(4, if advanced_prediction { 0b0010 } else { 0 });
     w.put(5, quant);
@@ -980,17 +994,17 @@ pub(crate) fn write_vop_header(
     w.put(1, 1);
     w.put(time_increment_bits, h.time_increment);
     w.put(1, 1);
-    w.put(1, h.coded as u32);
+    w.put(1, u32::from(h.coded));
     if !h.coded {
         return;
     }
     if h.vop_type == VopType::P {
-        w.put(1, h.rounding as u32);
+        w.put(1, u32::from(h.rounding));
     }
     w.put(3, h.intra_dc_vlc_thr);
     if interlaced {
-        w.put(1, h.top_field_first as u32);
-        w.put(1, h.alternate_vertical_scan as u32);
+        w.put(1, u32::from(h.top_field_first));
+        w.put(1, u32::from(h.alternate_vertical_scan));
     }
     w.put(5, h.quant);
     if h.vop_type != VopType::I {

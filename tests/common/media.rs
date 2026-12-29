@@ -63,7 +63,7 @@ pub fn avi(data: &[u8]) -> Option<Sample> {
                     && id[0].is_ascii_digit()
                     && id[1].is_ascii_digit() =>
                 {
-                    let n = ((id[0] - b'0') * 10 + (id[1] - b'0')) as u32;
+                    let n = u32::from((id[0] - b'0') * 10 + (id[1] - b'0'));
                     if Some(n) == video_stream.or(Some(0)) {
                         s.units.push(b.to_vec());
                     }
@@ -139,7 +139,7 @@ pub fn load(data: &[u8]) -> Sample {
 fn crc32(data: &[u8]) -> u32 {
     let mut c = 0xffff_ffffu32;
     for &b in data {
-        c ^= b as u32;
+        c ^= u32::from(b);
         for _ in 0..8 {
             c = if c & 1 != 0 {
                 0xedb8_8320 ^ (c >> 1)
@@ -161,9 +161,9 @@ pub fn png(f: &Frame) -> Vec<u8> {
     for r in 0..h {
         raw.push(0);
         for c in 0..w {
-            let yy = (y[r * w + c] as f64 - 16.0) * 1.164;
-            let u = cb[(r / 2) * cw as usize + c / 2] as f64 - 128.0;
-            let v = cr[(r / 2) * cw as usize + c / 2] as f64 - 128.0;
+            let yy = (f64::from(y[r * w + c]) - 16.0) * 1.164;
+            let u = f64::from(cb[(r / 2) * cw as usize + c / 2]) - 128.0;
+            let v = f64::from(cr[(r / 2) * cw as usize + c / 2]) - 128.0;
             for x in [yy + 1.596 * v, yy - 0.392 * u - 0.813 * v, yy + 2.017 * u] {
                 raw.push(x.round().clamp(0.0, 255.0) as u8);
             }
@@ -172,14 +172,14 @@ pub fn png(f: &Frame) -> Vec<u8> {
     let mut z = vec![0x78, 0x01];
     for (i, chunk) in raw.chunks(65535).enumerate() {
         let last = (i + 1) * 65535 >= raw.len();
-        z.push(last as u8);
+        z.push(u8::from(last));
         z.extend((chunk.len() as u16).to_le_bytes());
         z.extend((!(chunk.len() as u16)).to_le_bytes());
         z.extend(chunk);
     }
     let (mut a, mut b) = (1u32, 0u32);
     for &x in &raw {
-        a = (a + x as u32) % 65521;
+        a = (a + u32::from(x)) % 65521;
         b = (b + a) % 65521;
     }
     z.extend(((b << 16) | a).to_be_bytes());
