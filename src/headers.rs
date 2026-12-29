@@ -533,11 +533,7 @@ pub(crate) fn parse_vol(r: &mut BitReader, vo: VisualObject, pl: Option<u8>) -> 
     };
     let resync_marker_disable = r.read_bit()?;
     let data_partitioned = r.read_bit()?;
-    let reversible_vlc = if data_partitioned {
-        r.read_bit()?
-    } else {
-        false
-    };
+    let reversible_vlc = data_partitioned && r.read_bit()?;
     let mut newpred = false;
     let mut reduced_resolution = false;
     // Some early encoders (OpenDivX) declare verid 2 but write the verid 1
