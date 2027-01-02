@@ -438,6 +438,20 @@ encoder's reconstruction); `cargo test --release --lib kernel_speed --
 --ignored --nocapture` times each kernel at every level (an IDCT 2.3x,
 16x16 quarter-sample interpolation 15-24x, half-sample 13-20x on AVX2).
 
+## Committing
+
+Formatting, clippy (with its pedantic lints) and the tests are checked before
+a commit, so that what is pushed has passed them. Turn the hook on once in
+each clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+It runs the commands in [`.githooks/checks`](.githooks/checks) when a commit
+stages something they could judge, and refuses the commit at the first that
+fails.
+
 ## Provenance and licensing
 
 Written from ISO/IEC 14496-2 (the 2001 edition's text, and the 1998
